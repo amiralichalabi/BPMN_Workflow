@@ -189,3 +189,27 @@ function renderLegend(container, colors) {
   container.replaceChildren(...cards.map(([label, shapes]) => h('div', { class: 'lcard' },
     sv('svg', { viewBox: '0 0 84 50', 'aria-hidden': 'true' }, shapes), h('span', {}, label))));
 }
+
+/* ---- icons of the left toolbox (drawn with the workspace colours, like the reference palette) ---- */
+function dockIcon(kind, colors) {
+  const c = colors || StudioBpmn.getStyle().colors;
+  const st = (k, w = 2) => ({ fill: c[k].fill, stroke: c[k].stroke, 'stroke-width': w });
+  const line = { stroke: '#334155', 'stroke-width': 1.6, fill: 'none' };
+  const shapes = {
+    startEvent: [sv('circle', { cx: 16, cy: 16, r: 11, ...st('startEvent') })],
+    intermediateEvent: [sv('circle', { cx: 16, cy: 16, r: 11, ...st('intermediateEvent') }), sv('circle', { cx: 16, cy: 16, r: 8, ...st('intermediateEvent', 1.4), fill: 'none' })],
+    endEvent: [sv('circle', { cx: 16, cy: 16, r: 11, ...st('endEvent', 4) })],
+    task: [sv('rect', { x: 3, y: 8, width: 26, height: 16, rx: 4, ...st('task') })],
+    callActivity: [sv('rect', { x: 3, y: 8, width: 26, height: 16, rx: 4, ...st('task', 4) })],
+    subProcess: [sv('rect', { x: 3, y: 6, width: 26, height: 20, rx: 5, ...st('subProcess') }), sv('rect', { x: 13, y: 19, width: 6, height: 6, ...line, fill: '#fff' }), sv('path', { d: 'M16 20.5v3M14.5 22h3', ...line, 'stroke-width': 1.2 })],
+    gateway: [sv('path', { d: 'M16 3L29 16L16 29L3 16Z', ...st('gateway') })],
+    participant: [sv('rect', { x: 3, y: 7, width: 26, height: 18, fill: '#fff', stroke: '#334155', 'stroke-width': 1.6 }), sv('path', { d: 'M9 7v18', ...line })],
+    dataObject: [sv('path', { d: 'M9 4h10l6 6v18H9zM19 4v6h6', ...st('data', 1.6) })],
+    dataStore: [sv('path', { d: 'M6 9v14c0 2.5 4.5 4 10 4s10-1.5 10-4V9', ...st('data', 1.6) }), sv('ellipse', { cx: 16, cy: 9, rx: 10, ry: 4, ...st('data', 1.6) })],
+    group: [sv('rect', { x: 4, y: 6, width: 24, height: 20, rx: 4, ...line, 'stroke-dasharray': '4 3' })],
+    annotation: [sv('path', { d: 'M12 6H7v20h5', ...line }), sv('path', { d: 'M15 12h12M15 18h12', stroke: '#94a3b8', 'stroke-width': 2 })],
+    header: [sv('rect', { x: 3, y: 8, width: 26, height: 7, rx: 2, ...st('header', 1) }), sv('path', { d: 'M5 21h22M5 26h14', stroke: '#94a3b8', 'stroke-width': 2 })],
+    image: [sv('rect', { x: 4, y: 6, width: 24, height: 20, rx: 2, ...line }), sv('circle', { cx: 11, cy: 13, r: 2.5, ...line }), sv('path', { d: 'M5 24l7-7 5 5 4-4 6 6', ...line })],
+  };
+  return sv('svg', { viewBox: '0 0 32 32', width: 28, height: 28, 'aria-hidden': 'true' }, shapes[kind] || []);
+}

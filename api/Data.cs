@@ -147,11 +147,33 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options), IDataP
         b.Entity<AuditEvent>().HasIndex(x => x.DiagramId);
     }
 
-    // Immutability enforced inside SQL Server: any UPDATE/DELETE on these tables is refused (even by the app login).
-    public static readonly string[] HardeningSql =
+    // Immutability is enforced inside SQL Server: UPDATE is always refused, DELETE is refused unless the API
+    // (admin-only "permanent delete" endpoint) has set SESSION_CONTEXT('purge_diagram') to that diagram's id
+    // inside its own transaction. The audit log can never be changed or deleted.
+    public static readonly (string Guard, string Body)[] HardeningSql =
     [
-        "IF OBJECT_ID(N'dbo.trg_versions_immutable', N'TR') IS NULL EXEC(N'CREATE TRIGGER dbo.trg_versions_immutable ON dbo.DiagramVersions INSTEAD OF UPDATE, DELETE AS BEGIN SET NOCOUNT ON; THROW 51000, N''versions are immutable'', 1; END');",
-        "IF OBJECT_ID(N'dbo.trg_audit_immutable', N'TR') IS NULL EXEC(N'CREATE TRIGGER dbo.trg_audit_immutable ON dbo.AuditEvents INSTEAD OF UPDATE, DELETE AS BEGIN SET NOCOUNT ON; THROW 51001, N''audit log is append-only'', 1; END');",
+        ("IF OBJECT_ID(N'dbo.trg_versions_immutable', N'TR') IS NULL OR OBJECT_DEFINITION(OBJECT_ID(N'dbo.trg_versions_immutable')) NOT LIKE N'%purge_diagram%'",
+         """
+         CREATE OR ALTER TRIGGER dbo.trg_versions_immutable ON dbo.DiagramVersions INSTEAD OF UPDATE, DELETE AS
+         BEGIN
+           SET NOCOUNT ON;
+           IF NOT EXISTS (SELECT 1 FROM inserted)
+              AND NOT EXISTS (SELECT 1 FROM deleted d WHERE CAST(d.DiagramId AS nvarchar(36)) <> ISNULL(CAST(SESSION_CONTEXT(N'purge_diagram') AS nvarchar(36)), N''))
+           BEGIN
+             DELETE v FROM dbo.DiagramVersions v INNER JOIN deleted d ON v.Id = d.Id;
+             RETURN;
+           END
+           THROW 51000, N'versions are immutable', 1;
+         END
+         """),
+        ("IF OBJECT_ID(N'dbo.trg_audit_immutable', N'TR') IS NULL",
+         """
+         CREATE TRIGGER dbo.trg_audit_immutable ON dbo.AuditEvents INSTEAD OF UPDATE, DELETE AS
+         BEGIN
+           SET NOCOUNT ON;
+           THROW 51001, N'audit log is append-only', 1;
+         END
+         """),
     ];
 }
 
@@ -167,4 +189,5 @@ public record TagRequest(string? Name, int Version);
 public record ShareRequest(int Version);
 public record CreateUserRequest(string? Username, string? Password, string? Role);
 public record DisableRequest(bool Disabled);
+public record PurgeRequest(string? ConfirmTitle);
 public record PasswordRequest(string? Current, string? Next);

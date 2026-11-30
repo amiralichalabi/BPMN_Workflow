@@ -1,6 +1,7 @@
 'use strict';
 const S = { user: null, ed: null, pop: null, systems: [], styleLoaded: false };
 const root = $('#app');
+try { if (localStorage.getItem('studio.e2e')) window.__S = S; } catch { /* ignore */ }
 const isDesigner = () => S.user && (S.user.role === 'designer' || S.user.role === 'admin');
 const ROLE_FA = { viewer: 'بیننده', designer: 'طراح', admin: 'مدیر' };
 const host = () => document.fullscreenElement || document.body;   // popovers must live inside the fullscreen element
@@ -139,6 +140,7 @@ function teardownEditor() {
   if (!S.ed) return;
   document.removeEventListener('keydown', S.ed.onKey);
   document.removeEventListener('fullscreenchange', S.ed.onFs);
+  try { S.ed.ro && S.ed.ro.disconnect(); S.ed.page && S.ed.page.destroy(); S.ed.dock && S.ed.dock._close && S.ed.dock._close(); } catch {}
   try { S.ed.modeler && S.ed.modeler.destroy(); } catch {}
   try { S.ed.viewer && S.ed.viewer.destroy(); } catch {}
   S.ed = null;
@@ -192,7 +194,8 @@ function newDiagram() {
 
 /* ================= library: full searchable table ================= */
 async function viewLibrary() {
-  const st = { q: '', system: '', sort: 'updatedAt', dir: -1, rows: [], open: new Set() };
+  const st = { q: '', system: '', sort: 'updatedAt', dir: -1, rows: [], open: new Set(), archived: false };
+  const isAdmin = S.user.role === 'admin';
   const tbody = h('tbody'), count = h('span', { class: 'muted' });
   const sysSel = h('select', { onchange: (e) => { st.system = e.target.value; draw(); } }, h('option', { value: '' }, 'همه سامانه‌ها'));
   const q = h('input', { type: 'search', placeholder: 'جست‌وجو در همه‌ی ستون‌ها…', oninput: (e) => { st.q = e.target.value; draw(); } });
@@ -214,9 +217,9 @@ async function viewLibrary() {
       } }, '☰');
       const tr = h('tr', { class: 'r' },
         h('td', {}, h('button', { class: 'btn small icon', 'aria-expanded': String(open), 'aria-label': 'جزئیات', onclick: () => { open ? st.open.delete(d.id) : st.open.add(d.id); draw(); } }, open ? '▾' : '◂')),
-        h('td', {}, h('span', { class: 'sysbadge' }, d.system || '—')), h('td', {}, h('b', {}, d.title)), h('td', {}, d.actor || '—'), h('td', {}, d.role || '—'),
+        h('td', {}, h('span', { class: 'sysbadge' }, d.system || '—')), h('td', {}, h('b', {}, d.title), d.archived ? h('span', { class: 'chip changed', style: 'margin-inline-start:.4rem' }, 'بایگانی') : null), h('td', {}, d.actor || '—'), h('td', {}, d.role || '—'),
         h('td', {}, d.createdBy), h('td', {}, faDate(d.createdAt)), h('td', {}, fa(d.updatedAt)), h('td', {}, h('span', { class: 'vbadge ltr' }, 'v' + d.headVersion)),
-        h('td', {}, h('span', { class: 'seg' }, hbtn, h('a', { class: 'btn small primary', href: '#/d/' + d.id }, 'باز کردن'))));
+        h('td', {}, h('span', { class: 'seg' }, hbtn, h('a', { class: 'btn small primary', href: '#/d/' + d.id }, 'باز کردن'), isAdmin ? adminBtn(d) : null)));
       const out = [tr];
       if (open) out.push(h('tr', { class: 'detail' }, h('td', { colspan: 10 },
         h('div', { class: 'dgrid' }, [['سامانه', d.system], ['عامل', d.actor], ['نقش', d.role], ['ثبت‌کننده', d.createdBy], ['تاریخ ثبت', fa(d.createdAt)], ['آخرین ویرایشگر', `${d.updatedBy} · ${fa(d.updatedAt)}`]]
@@ -227,17 +230,49 @@ async function viewLibrary() {
       return out;
     }) : [h('tr', {}, h('td', { colspan: 10, class: 'empty' }, 'گردش کاری یافت نشد. ' + (isDesigner() ? 'با «گردش کار جدید» شروع کنید.' : '')))]));
   }
-  shell([h('div', { class: 'toolbar' }, q, sysSel, count, isDesigner() ? h('button', { class: 'btn primary', onclick: async () => { await refreshSystems(); newDiagram(); } }, '＋ گردش کار جدید') : null),
+  const archBtn = isAdmin ? h('button', { class: 'btn', onclick: async () => { st.archived = !st.archived; archBtn.classList.toggle('on', st.archived); archBtn.textContent = st.archived ? 'نمایش گردش‌کارهای فعال' : 'بایگانی‌شده‌ها'; await load(); } }, 'بایگانی‌شده‌ها') : null;
+  function adminBtn(d) {
+    return h('button', { class: 'btn small icon', title: 'عملیات مدیر', 'aria-label': 'عملیات مدیر', onclick: (e) => {
+      popover(e.currentTarget, h('div', { class: 'menu' }, st.archived
+        ? [h('button', { class: 'btn', onclick: async () => { closePopover(); try { await http(`/api/diagrams/${d.id}/restore`, { method: 'POST' }); toast('از بایگانی بازیابی شد'); load(); } catch (err) { toast(err.message, true); } } }, 'بازیابی از بایگانی'),
+          h('button', { class: 'btn danger', onclick: () => { closePopover(); purgeDlg(d, load); } }, 'حذف دائم…')]
+        : [h('button', { class: 'btn', onclick: () => { closePopover(); archiveDlg(d, load); } }, 'بایگانی')]));
+    } }, '⋯');
+  }
+  async function load() {
+    tbody.replaceChildren(h('tr', {}, h('td', { colspan: 10, class: 'empty' }, 'در حال بارگذاری…')));
+    try {
+      st.rows = await http(st.archived ? '/api/diagrams?archived=true' : '/api/diagrams');
+      const systems = [...new Set(st.rows.map((r) => r.system).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fa'));
+      if (!st.archived) S.systems = systems;
+      if (st.system && !systems.includes(st.system)) st.system = '';
+      sysSel.replaceChildren(h('option', { value: '' }, 'همه سامانه‌ها'), ...systems.map((x) => h('option', { value: x }, x)));
+      sysSel.value = st.system;
+      draw();
+    } catch (e) { tbody.replaceChildren(h('tr', {}, h('td', { colspan: 10, class: 'empty err' }, e.message))); }
+  }
+  shell([h('div', { class: 'toolbar' }, q, sysSel, count, archBtn, isDesigner() ? h('button', { class: 'btn primary', onclick: async () => { await refreshSystems(); newDiagram(); } }, '＋ گردش کار جدید') : null),
     h('div', { class: 'tablewrap' }, h('table', {}, thead, tbody))]);
-  try {
-    st.rows = await http('/api/diagrams');
-    S.systems = [...new Set(st.rows.map((r) => r.system).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fa'));
-    sysSel.append(...S.systems.map((s) => h('option', { value: s }, s)));
-    draw();
-  } catch (e) { tbody.replaceChildren(h('tr', {}, h('td', { colspan: 10, class: 'empty err' }, e.message))); }
+  load();
 }
 async function refreshSystems() {
   try { const rows = await http('/api/diagrams'); S.systems = [...new Set(rows.map((r) => r.system).filter(Boolean))]; } catch { /* keep old */ }
+}
+
+function archiveDlg(d, after) {
+  modal('بایگانی گردش کار', [h('p', {}, `«${d.title}» از فهرست اصلی مخفی می‌شود و پیوندهای اشتراک آن کار نخواهد کرد.`),
+    h('p', { class: 'muted' }, 'همه‌ی نسخه‌ها نگه‌داری می‌شوند و مدیر هر زمان می‌تواند آن را بازیابی کند.')],
+  [{ label: 'بایگانی', kind: 'primary', onClick: async (close) => { await http(`/api/diagrams/${d.id}/archive`, { method: 'POST' }); close(); toast('بایگانی شد'); after && after(); } }]);
+}
+function purgeDlg(d, after) {
+  const t = h('input', { type: 'text', autocomplete: 'off', placeholder: d.title });
+  modal('حذف دائم گردش کار', [h('p', { class: 'err' }, 'این کار برگشت‌پذیر نیست: نمودار، همه‌ی نسخه‌ها، برچسب‌ها و پیوندهای آن برای همیشه پاک می‌شود.'),
+    h('p', { class: 'muted' }, 'در گزارش ممیزی فقط ثبت می‌شود که چه کسی و چه زمانی آن را حذف کرده است.'),
+    h('label', {}, `برای تأیید، نام دقیق گردش کار را بنویسید: ${d.title}`), t],
+  [{ label: 'حذف دائم', kind: 'danger', onClick: async (close) => {
+    if (t.value.trim() !== d.title) { toast('نام تایپ‌شده با نام گردش کار یکی نیست', true); return false; }
+    await http(`/api/diagrams/${d.id}`, { method: 'DELETE', body: { confirmTitle: t.value } }); close(); toast('برای همیشه حذف شد'); after && after();
+  } }]);
 }
 
 /* ================= version list (shared by table popover and editor popover) ================= */
@@ -282,38 +317,38 @@ const summaryChips = (items) => h('div', { class: 'summary' }, ['added', 'remove
 /* ================= editor ================= */
 const A = (type, opts) => ({ type, opts: opts || {} });
 const EVT = (d) => ({ eventDefinitionType: 'bpmn:' + d + 'EventDefinition' });
-const TRAY = [
-  ['رویدادها (Events)', [
-    ['شروع', 'bpmn-icon-start-event-none', A('bpmn:StartEvent')], ['شروع پیام', 'bpmn-icon-start-event-message', A('bpmn:StartEvent', EVT('Message'))], ['شروع تایمر', 'bpmn-icon-start-event-timer', A('bpmn:StartEvent', EVT('Timer'))],
-    ['میانی', 'bpmn-icon-intermediate-event-none', A('bpmn:IntermediateThrowEvent')], ['میانی تایمر', 'bpmn-icon-intermediate-event-catch-timer', A('bpmn:IntermediateCatchEvent', EVT('Timer'))], ['دریافت پیام', 'bpmn-icon-intermediate-event-catch-message', A('bpmn:IntermediateCatchEvent', EVT('Message'))],
-    ['ارسال پیام', 'bpmn-icon-intermediate-event-throw-message', A('bpmn:IntermediateThrowEvent', EVT('Message'))], ['سیگنال', 'bpmn-icon-intermediate-event-catch-signal', A('bpmn:IntermediateCatchEvent', EVT('Signal'))],
-    ['پایان', 'bpmn-icon-end-event-none', A('bpmn:EndEvent')], ['پایان پیام', 'bpmn-icon-end-event-message', A('bpmn:EndEvent', EVT('Message'))], ['پایان خطا', 'bpmn-icon-end-event-error', A('bpmn:EndEvent', EVT('Error'))], ['پایان نهایی', 'bpmn-icon-end-event-terminate', A('bpmn:EndEvent', EVT('Terminate'))]]],
-  ['فعالیت‌ها (Tasks)', [
-    ['فعالیت', 'bpmn-icon-task', A('bpmn:Task')], ['وظیفه کاربر', 'bpmn-icon-user-task', A('bpmn:UserTask')], ['وظیفه سرویس', 'bpmn-icon-service-task', A('bpmn:ServiceTask')],
-    ['وظیفه دستی', 'bpmn-icon-manual-task', A('bpmn:ManualTask')], ['اسکریپت', 'bpmn-icon-script-task', A('bpmn:ScriptTask')], ['قانون کسب‌وکار', 'bpmn-icon-business-rule-task', A('bpmn:BusinessRuleTask')],
-    ['ارسال', 'bpmn-icon-send-task', A('bpmn:SendTask')], ['دریافت', 'bpmn-icon-receive-task', A('bpmn:ReceiveTask')], ['فراخوانی فرایند', 'bpmn-icon-call-activity', A('bpmn:CallActivity')]]],
-  ['زیرفرایند (Sub-process)', [
-    ['جمع‌شده (+)', 'bpmn-icon-subprocess-collapsed', A('bpmn:SubProcess', { isExpanded: false })], ['باز', 'bpmn-icon-subprocess-expanded', A('bpmn:SubProcess', { isExpanded: true })],
-    ['تراکنش', 'bpmn-icon-transaction', A('bpmn:Transaction', { isExpanded: true })], ['رویدادی', 'bpmn-icon-event-subprocess-expanded', A('bpmn:SubProcess', { triggeredByEvent: true, isExpanded: true })]]],
-  ['دروازه‌ها (Gateways)', [
-    ['انحصاری XOR', 'bpmn-icon-gateway-xor', A('bpmn:ExclusiveGateway')], ['موازی AND', 'bpmn-icon-gateway-parallel', A('bpmn:ParallelGateway')], ['فراگیر OR', 'bpmn-icon-gateway-or', A('bpmn:InclusiveGateway')],
-    ['مبتنی بر رویداد', 'bpmn-icon-gateway-eventbased', A('bpmn:EventBasedGateway')], ['پیچیده', 'bpmn-icon-gateway-complex', A('bpmn:ComplexGateway')]]],
-  ['داده، یادداشت و استخر', [
-    ['شیء داده', 'bpmn-icon-data-object', A('bpmn:DataObjectReference')], ['مخزن داده', 'bpmn-icon-data-store', A('bpmn:DataStoreReference')], ['یادداشت', 'bpmn-icon-text-annotation', A('bpmn:TextAnnotation')],
-    ['گروه', 'bpmn-icon-group', A('bpmn:Group')], ['استخر (Pool)', 'bpmn-icon-participant', A('bpmn:Participant')]]],
+const V = (label, icon, type, opts) => [label, icon, type, opts || {}];
+// [icon key, title, variants]: first variant is created by clicking the icon, the arrow opens the whole list (like the reference palette)
+const DOCK_GROUPS = [
+  [
+    ['startEvent', 'رویداد شروع', [V('شروع ساده', 'bpmn-icon-start-event-none', 'bpmn:StartEvent'), V('پیام', 'bpmn-icon-start-event-message', 'bpmn:StartEvent', EVT('Message')), V('تایمر', 'bpmn-icon-start-event-timer', 'bpmn:StartEvent', EVT('Timer')),
+      V('شرطی', 'bpmn-icon-start-event-condition', 'bpmn:StartEvent', EVT('Conditional')), V('سیگنال', 'bpmn-icon-start-event-signal', 'bpmn:StartEvent', EVT('Signal'))]],
+    ['intermediateEvent', 'رویداد میانی', [V('میانی ساده', 'bpmn-icon-intermediate-event-none', 'bpmn:IntermediateThrowEvent'), V('تایمر', 'bpmn-icon-intermediate-event-catch-timer', 'bpmn:IntermediateCatchEvent', EVT('Timer')),
+      V('دریافت پیام', 'bpmn-icon-intermediate-event-catch-message', 'bpmn:IntermediateCatchEvent', EVT('Message')), V('ارسال پیام', 'bpmn-icon-intermediate-event-throw-message', 'bpmn:IntermediateThrowEvent', EVT('Message')),
+      V('دریافت سیگنال', 'bpmn-icon-intermediate-event-catch-signal', 'bpmn:IntermediateCatchEvent', EVT('Signal')), V('ارسال سیگنال', 'bpmn-icon-intermediate-event-throw-signal', 'bpmn:IntermediateThrowEvent', EVT('Signal')),
+      V('پیوند (Link)', 'bpmn-icon-intermediate-event-catch-link', 'bpmn:IntermediateCatchEvent', EVT('Link'))]],
+    ['endEvent', 'رویداد پایان', [V('پایان ساده', 'bpmn-icon-end-event-none', 'bpmn:EndEvent'), V('پیام', 'bpmn-icon-end-event-message', 'bpmn:EndEvent', EVT('Message')), V('خطا', 'bpmn-icon-end-event-error', 'bpmn:EndEvent', EVT('Error')),
+      V('نهایی (Terminate)', 'bpmn-icon-end-event-terminate', 'bpmn:EndEvent', EVT('Terminate')), V('سیگنال', 'bpmn-icon-end-event-signal', 'bpmn:EndEvent', EVT('Signal')), V('Escalation', 'bpmn-icon-end-event-escalation', 'bpmn:EndEvent', EVT('Escalation'))]],
+  ],
+  [
+    ['task', 'فعالیت', [V('فعالیت ساده', 'bpmn-icon-task', 'bpmn:Task'), V('وظیفه کاربر', 'bpmn-icon-user-task', 'bpmn:UserTask'), V('وظیفه سرویس', 'bpmn-icon-service-task', 'bpmn:ServiceTask'), V('دریافت', 'bpmn-icon-receive-task', 'bpmn:ReceiveTask'),
+      V('ارسال', 'bpmn-icon-send-task', 'bpmn:SendTask'), V('اسکریپت', 'bpmn-icon-script-task', 'bpmn:ScriptTask'), V('دستی', 'bpmn-icon-manual-task', 'bpmn:ManualTask'), V('قانون کسب‌وکار', 'bpmn-icon-business-rule-task', 'bpmn:BusinessRuleTask')]],
+    ['subProcess', 'زیرفرایند', [V('جمع‌شده (+)', 'bpmn-icon-subprocess-collapsed', 'bpmn:SubProcess', { isExpanded: false }), V('باز', 'bpmn-icon-subprocess-expanded', 'bpmn:SubProcess', { isExpanded: true }),
+      V('تراکنش', 'bpmn-icon-transaction', 'bpmn:Transaction', { isExpanded: true }), V('رویدادی', 'bpmn-icon-event-subprocess-expanded', 'bpmn:SubProcess', { triggeredByEvent: true, isExpanded: true })]],
+    ['gateway', 'دروازه', [V('انحصاری XOR', 'bpmn-icon-gateway-xor', 'bpmn:ExclusiveGateway'), V('موازی AND', 'bpmn-icon-gateway-parallel', 'bpmn:ParallelGateway'), V('فراگیر OR', 'bpmn-icon-gateway-or', 'bpmn:InclusiveGateway'),
+      V('مبتنی بر رویداد', 'bpmn-icon-gateway-eventbased', 'bpmn:EventBasedGateway'), V('پیچیده', 'bpmn-icon-gateway-complex', 'bpmn:ComplexGateway')]],
+    ['callActivity', 'فراخوانی فرایند', [V('فراخوانی فرایند', 'bpmn-icon-call-activity', 'bpmn:CallActivity')]],
+  ],
+  [['participant', 'استخر (Pool)', [V('استخر', 'bpmn-icon-participant', 'bpmn:Participant'), V('افزودن Lane به استخر انتخاب‌شده', 'bpmn-icon-lane-insert-below', 'bpmn:Lane')]]],
+  [
+    ['dataObject', 'شیء داده', [V('شیء داده', 'bpmn-icon-data-object', 'bpmn:DataObjectReference')]], ['dataStore', 'مخزن داده', [V('مخزن داده', 'bpmn-icon-data-store', 'bpmn:DataStoreReference')]],
+    ['group', 'گروه', [V('گروه', 'bpmn-icon-group', 'bpmn:Group')]], ['annotation', 'یادداشت', [V('یادداشت', 'bpmn-icon-text-annotation', 'bpmn:TextAnnotation')]],
+  ],
 ];
+const PAGES = { a4: [1123, 794, 'A4 افقی'], a3: [1587, 1123, 'A3 افقی'], a2: [2245, 1587, 'A2 افقی'], auto: [900, 640, 'خودکار (کوچک)'] };
+function loadPageKey() { try { const k = localStorage.getItem('studio.page'); return PAGES[k] ? k : 'a3'; } catch { return 'a3'; } }
 const SWATCHES = [['آبی', '#dbeafe', '#1d4ed8'], ['سبز', '#dcfce7', '#15803d'], ['زرد', '#fef9c3', '#ca8a04'], ['قرمز', '#fee2e2', '#b91c1c'], ['بنفش', '#ede9fe', '#6d28d9'], ['خاکستری', '#e5e7eb', '#374151']];
 
-function setGrid(inst, on) {
-  const layer = inst.get('canvas').getLayer('studio-grid', -1);
-  layer.replaceChildren();
-  if (!on) return;
-  const pat = (id, size, color, w) => sv('pattern', { id, width: size, height: size, patternUnits: 'userSpaceOnUse' }, sv('path', { d: `M${size} 0H0V${size}`, fill: 'none', stroke: color, 'stroke-width': w }));
-  const cs = getComputedStyle(document.documentElement);
-  layer.append(sv('defs', {}, pat('sg-minor', 10, cs.getPropertyValue('--grid-minor').trim() || '#e3e9f0', 0.6), pat('sg-major', 100, cs.getPropertyValue('--grid-major').trim() || '#c9d3de', 1)),
-    sv('rect', { x: -20000, y: -20000, width: 60000, height: 60000, fill: 'url(#sg-minor)', 'pointer-events': 'none' }),
-    sv('rect', { x: -20000, y: -20000, width: 60000, height: 60000, fill: 'url(#sg-major)', 'pointer-events': 'none' }));
-}
 function setSnap(inst, on) {
   const gs = inst.get('gridSnapping', false);
   if (!gs) return false;
@@ -373,16 +408,84 @@ async function fileToImage(file) {
   return { src, w, h: hh };
 }
 
+/* ---- left toolbox: icon strip with drop-down variants (like the reference palette) ---- */
+function buildDock(ed, ops) {
+  const inst = ed.modeler;
+  let fly = null, flyOff = null;
+  const closeFly = () => { if (fly) { flyOff && flyOff(); fly.remove(); fly = null; } };
+  const openFly = (anchor, items) => {
+    if (fly && fly._anchor === anchor) return closeFly();
+    closeFly();
+    fly = h('div', { class: 'fly', role: 'menu' }, items); fly._anchor = anchor;
+    host().append(fly);
+    const r = anchor.getBoundingClientRect();
+    fly.style.left = Math.round(r.right + 6) + 'px';
+    fly.style.top = Math.max(8, Math.min(r.top, innerHeight - fly.offsetHeight - 8)) + 'px';
+    const out = (e) => { if (fly && !fly.contains(e.target) && !anchor.contains(e.target)) closeFly(); };
+    const esc = (e) => { if (e.key === 'Escape') closeFly(); };
+    setTimeout(() => { document.addEventListener('pointerdown', out, true); document.addEventListener('keydown', esc); }, 0);
+    flyOff = () => { document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', esc); };
+  };
+  const fitem = (label, icon, fn, on) => h('button', { class: 'fitem' + (on ? ' on' : ''), role: 'menuitem', onclick: (ev) => { closeFly(); fn(ev); } }, icon ? h('i', { class: icon }) : null, label);
+
+  const cell = (key, title, variants) => {
+    const wrap = h('div', { class: 'cell', 'data-key': key });
+    wrap.append(h('button', { class: 'main', title, 'aria-label': title, onclick: (ev) => { closeFly(); const v = variants[0]; ops.start(ev, A(v[2], v[3])); } }, dockIcon(key)));
+    if (variants.length > 1) {
+      const arr = h('button', { class: 'arr', title: 'انواع ' + title, 'aria-label': 'انواع ' + title, onclick: () => openFly(arr, variants.map((v) => fitem(v[0], v[1], (ev) => ops.start(ev, A(v[2], v[3]))))) }, '▸');
+      wrap.append(arr);
+    }
+    return wrap;
+  };
+  const tool = (icon, title, fn) => h('div', { class: 'cell' }, h('button', { class: 'main', title, 'aria-label': title, onclick: (ev) => { closeFly(); fn(ev); } }, h('i', { class: icon + ' ti' })));
+  const svc = (name) => inst.get(name, false);
+
+  const toolCells = [];
+  if (svc('handTool')) toolCells.push(tool('bpmn-icon-hand-tool', 'ابزار دست (جابه‌جایی بوم)', (ev) => svc('handTool').activateHand(ev)));
+  if (svc('lassoTool')) toolCells.push(tool('bpmn-icon-lasso-tool', 'انتخاب با کادر', (ev) => svc('lassoTool').activateSelection(ev)));
+  if (svc('spaceTool')) toolCells.push(tool('bpmn-icon-space-tool', 'ایجاد/کم‌کردن فاصله', (ev) => svc('spaceTool').activateSelection(ev)));
+  if (svc('globalConnect')) toolCells.push(tool('bpmn-icon-connection-multi', 'اتصال (جریان توالی / پیام / ارتباط، خودکار)', (ev) => svc('globalConnect').start(ev)));
+
+  const special = [
+    h('div', { class: 'cell' }, h('button', { class: 'main', title: 'سرتیتر', 'aria-label': 'سرتیتر', onclick: (ev) => { closeFly(); ops.header(ev); } }, dockIcon('header'))),
+    h('div', { class: 'cell' }, h('button', { class: 'main', title: 'تصویر', 'aria-label': 'تصویر', onclick: () => { closeFly(); ops.image(); } }, dockIcon('image'))),
+  ];
+  const gearBtn = h('button', { class: 'arr gear', title: 'تنظیمات بوم (شبکه، چسبیدن، اندازه‌ی برگه)', 'aria-label': 'تنظیمات بوم' }, '⚙');
+  gearBtn.addEventListener('click', () => openFly(gearBtn, [
+    fitem('نمایش شبکه', null, () => { ed.grid = !ed.grid; ops.setGrid(ed.grid); }, ed.grid),
+    inst.get('gridSnapping', false) ? fitem('چسبیدن به شبکه', null, () => { ed.snap = !ed.snap; ops.setSnap(ed.snap); }, ed.snap) : null,
+    h('div', { class: 'fsep' }, 'اندازه‌ی برگه'),
+    ...Object.entries(PAGES).map(([k, p]) => fitem(p[2], null, () => ops.setPage(k), ed.pageKey === k)),
+  ]));
+
+  const collapsedKey = 'studio.dock';
+  const dock = h('div', { class: 'dock', dir: 'ltr' });
+  const body = h('div', { class: 'dbody' },
+    h('div', { class: 'cells' }, toolCells), toolCells.length ? h('hr') : null,
+    DOCK_GROUPS.map((g) => [h('div', { class: 'cells' }, g.map(([k, t, v]) => cell(k, t, v))), h('hr')]),
+    h('div', { class: 'cells' }, special), h('hr'), h('div', { class: 'cells' }, h('div', { class: 'cell wide' }, gearBtn)));
+  const toggle = h('button', { class: 'collapse', title: 'جمع/باز کردن جعبه‌ابزار', 'aria-label': 'جمع/باز کردن جعبه‌ابزار', onclick: () => {
+    dock.classList.toggle('collapsed'); toggle.textContent = dock.classList.contains('collapsed') ? '▶' : '◀';
+    try { localStorage.setItem(collapsedKey, dock.classList.contains('collapsed') ? '1' : '0'); } catch {}
+    closeFly(); setTimeout(ops.resized, 0);
+  } }, '◀');
+  dock.append(toggle, body);
+  try { if (localStorage.getItem(collapsedKey) === '1') { dock.classList.add('collapsed'); toggle.textContent = '▶'; } } catch {}
+  dock._close = closeFly;
+  return dock;
+}
+
 async function viewEditor(id, vNum) {
   shell(h('p', { class: 'empty' }, 'در حال بارگذاری…'), true);
-  const ed = S.ed = { id, dirty: false, modeler: null, viewer: null, grid: true, snap: true };
+  const ed = S.ed = { id, dirty: false, modeler: null, viewer: null, grid: true, snap: true, pageKey: loadPageKey(), page: null, ro: null };
   try { [ed.d, ed.versions] = await Promise.all([http('/api/diagrams/' + id), http(`/api/diagrams/${id}/versions`)]); }
   catch (e) { return shell(h('p', { class: 'empty err' }, e.message)); }
   const head = ed.d.headVersion;
   ed.shown = vNum && vNum !== head ? vNum : head;
-  ed.readOnly = !isDesigner() || ed.shown !== head;
+  ed.readOnly = !isDesigner() || ed.shown !== head || !!ed.d.archived;
   let ver;
   try { ver = await http(`/api/diagrams/${id}/versions/${ed.shown}`); } catch (e) { return shell(h('p', { class: 'empty err' }, e.message)); }
+  await StudioBpmn.ready();
 
   const dirtyEl = h('span', { class: 'chip changed', hidden: true }, '● ذخیره‌نشده');
   const titleEl = h('b', {}, ed.d.title), metaEl = h('small', {});
@@ -416,48 +519,63 @@ async function viewEditor(id, vNum) {
   const bar = h('div', { class: 'ebar' },
     h('a', { class: 'btn small', href: '#/' }, '→ گردش‌کارها'), histBtn,
     h('div', { class: 'ttl' }, titleEl, metaEl), h('span', { class: 'vbadge ltr' }, 'v' + ed.shown), dirtyEl,
-    isDesigner() ? h('button', { class: 'btn small icon', title: 'ویرایش مشخصات', onclick: editMeta }, '✎') : null,
+    isDesigner() && !ed.d.archived ? h('button', { class: 'btn small icon', title: 'ویرایش مشخصات', onclick: editMeta }, '✎') : null,
     h('span', { class: 'grp' },
       !ed.readOnly ? h('button', { class: 'btn primary', onclick: saveFlow }, 'ثبت نسخه جدید') : null,
       !ed.readOnly ? h('button', { class: 'btn', onclick: () => fileIn.click(), title: 'ورود از BPMN / XML / BPM' }, 'ورود فایل') : null,
       exportSel),
     h('span', { class: 'grp' }, h('a', { class: 'btn', href: `/poster.html?d=${id}&v=${ed.shown}`, target: '_blank', rel: 'noopener' }, 'پوستر'),
-      isDesigner() ? h('button', { class: 'btn', onclick: shareDlg }, 'اشتراک‌گذاری') : null, fsBtn));
+      isDesigner() && !ed.d.archived ? h('button', { class: 'btn', onclick: shareDlg }, 'اشتراک‌گذاری') : null, fsBtn));
 
-  const banner = h('div', { class: 'banner', hidden: ed.shown === head },
-    h('span', {}, `نسخه v${ed.shown} (فقط‌خواندنی) — آخرین نسخه v${head} است.`), h('a', { class: 'btn small', href: '#/d/' + id }, 'بازگشت به آخرین نسخه'),
-    isDesigner() ? h('button', { class: 'btn small primary', onclick: () => restore(id, ed.shown, head) }, 'بازگردانی این نسخه') : null);
+  const banner = h('div', { class: 'banner', hidden: ed.shown === head && !ed.d.archived },
+    h('span', {}, ed.d.archived ? 'این گردش کار بایگانی شده و فقط‌خواندنی است.' : `نسخه v${ed.shown} (فقط‌خواندنی) — آخرین نسخه v${head} است.`),
+    ed.shown !== head ? h('a', { class: 'btn small', href: '#/d/' + id }, 'بازگشت به آخرین نسخه') : null,
+    isDesigner() && ed.shown !== head && !ed.d.archived ? h('button', { class: 'btn small primary', onclick: () => restore(id, ed.shown, head) }, 'بازگردانی این نسخه') : null);
 
-  const stage = h('div', { class: 'stage' }, mod, vw);
+  const cvwrap = h('div', { class: 'cvwrap' }, mod, vw);
+  const stage = h('div', { class: 'stage' }, cvwrap);
   const tools = h('div', { class: 'tools' });
   const editorEl = h('div', { class: 'editor' }, bar, tools, banner, stage);
   shell(editorEl, true);
   ed.onFs = () => { fsBtn.textContent = document.fullscreenElement ? '✕ خروج از تمام‌صفحه' : '⛶ تمام‌صفحه'; };
   document.addEventListener('fullscreenchange', ed.onFs);
 
+  const pageSize = () => { const p = PAGES[ed.pageKey]; return { w: p[0], h: p[1] }; };
   try {
     if (ed.readOnly) {
       mod.hidden = true; tools.hidden = true;
       ed.viewer = new BpmnViewer({ container: vw, ...StudioBpmn.options('viewer') });
-      await ed.viewer.importXML(ver.xml); ed.viewer.get('canvas').zoom('fit-viewport', 'center');
+      await ed.viewer.importXML(ver.xml);
+      ed.page = StudioBpmn.page(ed.viewer, { ...pageSize(), grid: false }); ed.page.fit();
     } else {
       vw.hidden = true;
       ed.modeler = new BpmnJS({ container: mod, keyboard: { bindTo: document }, ...StudioBpmn.options('modeler') });
       await ed.modeler.importXML(ver.xml);
-      ed.modeler.get('canvas').zoom('fit-viewport', 'center');
-      setGrid(ed.modeler, ed.grid); if (!setSnap(ed.modeler, ed.snap)) ed.snap = false;
+      ed.page = StudioBpmn.page(ed.modeler, { ...pageSize(), grid: ed.grid }); ed.page.fit();
+      if (!setSnap(ed.modeler, ed.snap)) ed.snap = false;
       ed.modeler.on('commandStack.changed', () => { ed.dirty = true; dirtyEl.hidden = false; });
-      buildTools(); buildTray();
+      buildTools();
+      const ops = {
+        start: (ev, a) => startCreate(ev, a), header: (ev) => startHeader(ev), image: () => imgIn.click(),
+        setGrid: (on) => ed.page.setGrid(on), setSnap: (on) => setSnap(ed.modeler, on),
+        setPage: (k) => { ed.pageKey = k; try { localStorage.setItem('studio.page', k); } catch {} const p = pageSize(); ed.page.setSize(p.w, p.h); ed.page.fit(); },
+        resized: () => { try { ed.modeler.get('canvas').resized(); ed.page.clamp(); } catch {} },
+      };
+      ed.dock = buildDock(ed, ops);
+      stage.insertBefore(ed.dock, cvwrap);
       ed.onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveFlow(); } };
       document.addEventListener('keydown', ed.onKey);
     }
+    ed.ro = new ResizeObserver(() => { try { cur().get('canvas').resized(); ed.page && ed.page.clamp(); } catch {} });
+    ed.ro.observe(cvwrap);
+    StudioBpmn.redraw(cur());                // text is re-measured with the loaded fonts
   } catch (e) { stage.replaceChildren(h('p', { class: 'empty err' }, 'نمایش نمودار ممکن نشد: ' + e.message)); return; }
 
   fileIn.addEventListener('change', async () => {
     const f = fileIn.files[0]; fileIn.value = ''; if (!f) return;
     try {
       const xml = await readBpmnFile(f);
-      await ed.modeler.importXML(xml); ed.modeler.get('canvas').zoom('fit-viewport', 'center'); setGrid(ed.modeler, ed.grid);
+      await ed.modeler.importXML(xml); ed.page.refresh(true); ed.page.fit();
       ed.dirty = true; dirtyEl.hidden = false;
       toast('فایل وارد شد. پس از بررسی، «ثبت نسخه جدید» را بزنید تا تغییرات (نسبت به نسخه قبل) ثبت شود');
     } catch (e) { toast(e.message, true); }
@@ -478,47 +596,40 @@ async function viewEditor(id, vNum) {
     const ext = bf.create(type, attrs), wrap = bf.create('bpmn:ExtensionElements', { values: [ext] });
     ext.$parent = wrap; wrap.$parent = bo; bo.extensionElements = wrap;
   }
+  function startCreate(ev, a) {
+    const inst = ed.modeler, ef = inst.get('elementFactory');
+    if (a.type === 'bpmn:Lane') {            // a lane is added to an existing pool/lane instead of being dropped on the canvas
+      const target = inst.get('selection').get().find((e) => e.type === 'bpmn:Participant' || e.type === 'bpmn:Lane');
+      if (!target) return toast('ابتدا یک استخر (Pool) یا Lane را روی بوم انتخاب کنید', true);
+      try { inst.get('modeling').addLane(target, 'bottom'); } catch { toast('افزودن Lane ممکن نشد', true); }
+      return;
+    }
+    inst.get('create').start(ev, a.type === 'bpmn:Participant' ? ef.createParticipantShape(true) : ef.createShape({ type: a.type, ...a.opts }));
+  }
+  function startHeader(ev) {
+    const inst = ed.modeler, ef = inst.get('elementFactory'), bf = inst.get('bpmnFactory');
+    const shape = ef.createShape({ type: 'bpmn:TextAnnotation', width: 620, height: 64 });
+    shape.businessObject.text = ed.d.title; attachExt(bf, shape.businessObject, 'studio:Header', {});
+    inst.get('create').start(ev, shape);
+  }
 
-  /* ---- tool strip: grid, align, zoom, colours ---- */
+  /* ---- top tool strip: align, zoom, undo, colours ---- */
   function buildTools() {
     const inst = ed.modeler, sel = () => inst.get('selection').get();
     const btn = (label, title, fn, cls = '') => h('button', { class: 'btn small ' + cls, title, onclick: fn }, label);
-    const gridBtn = btn('شبکه', 'نمایش شبکه', () => { ed.grid = !ed.grid; gridBtn.classList.toggle('on', ed.grid); setGrid(inst, ed.grid); }, ed.grid ? 'on' : '');
-    const snapBtn = inst.get('gridSnapping', false)
-      ? btn('چسبیدن به شبکه', 'عناصر به خانه‌های شبکه می‌چسبند', () => { ed.snap = !ed.snap; snapBtn.classList.toggle('on', ed.snap); setSnap(inst, ed.snap); }, ed.snap ? 'on' : '') : null;
     const align = (t, label, title) => btn(label, title, () => { if (!alignManual(inst, t)) toast('حداقل دو عنصر را انتخاب کنید (Shift + کلیک یا کشیدن کادر)', true); });
     const dist = (a, label, title) => btn(label, title, () => { if (!distributeManual(inst, a)) toast('برای توزیع، حداقل سه عنصر لازم است', true); });
-    const zoom = (f) => () => { const c = inst.get('canvas'); c.zoom(f === 0 ? 'fit-viewport' : f === 1 ? 1 : c.zoom() * f, f === 0 ? 'center' : undefined); };
+    const zoom = (f) => () => { const c = inst.get('canvas'); if (f === 0) ed.page.fit(); else c.zoom(f === 1 ? 1 : c.zoom() * f, f === 1 ? 'auto' : undefined); ed.page.clamp(); };
     const canColor = typeof inst.get('modeling').setColor === 'function';
     const color = (fill, stroke) => { const s = sel(); if (!s.length) return toast('ابتدا یک یا چند عنصر را انتخاب کنید', true); inst.get('modeling').setColor(s, { fill, stroke }); };
     tools.replaceChildren(
-      h('span', { class: 'grp' }, gridBtn, snapBtn),
       h('span', { class: 'grp' }, h('span', { class: 'lbl' }, 'تراز'), align('left', 'چپ', 'تراز چپ'), align('center', 'وسط', 'تراز افقی وسط'), align('right', 'راست', 'تراز راست'),
         align('top', 'بالا', 'تراز بالا'), align('middle', 'میانه', 'تراز عمودی میانه'), align('bottom', 'پایین', 'تراز پایین'), dist('horizontal', 'توزیع افقی', 'فاصله‌ی افقی یکسان'), dist('vertical', 'توزیع عمودی', 'فاصله‌ی عمودی یکسان')),
       h('span', { class: 'grp' }, btn('↶', 'بازگردانی (Ctrl+Z)', () => inst.get('commandStack').undo(), 'icon'), btn('↷', 'تکرار (Ctrl+Y)', () => inst.get('commandStack').redo(), 'icon')),
-      h('span', { class: 'grp' }, btn('−', 'کوچک‌نمایی', zoom(0.8), 'icon'), btn('جا دادن', 'نمایش کل نمودار', zoom(0)), btn('+', 'بزرگ‌نمایی', zoom(1.25), 'icon'), btn('۱۰۰٪', 'اندازه واقعی', zoom(1))),
+      h('span', { class: 'grp' }, btn('−', 'کوچک‌نمایی', zoom(0.8), 'icon'), btn('کل برگه', 'نمایش کل برگه', zoom(0)), btn('+', 'بزرگ‌نمایی', zoom(1.25), 'icon'), btn('۱۰۰٪', 'اندازه واقعی', zoom(1))),
       !canColor ? null : h('span', { class: 'grp' }, h('span', { class: 'lbl' }, 'رنگ عنصر انتخابی'),
         h('button', { class: 'sw reset', title: 'بازگشت به رنگ پیش‌فرض نوع عنصر', 'aria-label': 'رنگ پیش‌فرض', onclick: () => color(undefined, undefined) }),
         SWATCHES.map(([n, f, s]) => h('button', { class: 'sw', title: n, 'aria-label': n, style: `background:${f};border-color:${s}`, onclick: () => color(f, s) }))));
-  }
-
-  /* ---- collapsible toolbox ---- */
-  function buildTray() {
-    const inst = ed.modeler, create = inst.get('create'), ef = inst.get('elementFactory'), bf = inst.get('bpmnFactory');
-    const start = (ev, a) => { closePopover(); create.start(ev, a.type === 'bpmn:Participant' ? ef.createParticipantShape(true) : ef.createShape({ type: a.type, ...a.opts })); };
-    const startHeader = (ev) => {
-      const shape = ef.createShape({ type: 'bpmn:TextAnnotation', width: 620, height: 64 });
-      shape.businessObject.text = ed.d.title; attachExt(bf, shape.businessObject, 'studio:Header', {}); create.start(ev, shape);
-    };
-    const item = (label, icon, fn) => h('button', { class: 'item', title: label, onclick: fn }, h('i', { class: icon }), label);
-    const groups = TRAY.map(([title, items], i) => h('details', { open: i === 1 }, h('summary', {}, title),
-      h('div', { class: 'items' }, items.map(([label, icon, a]) => item(label, icon, (ev) => start(ev, a))))));
-    groups.push(h('details', {}, h('summary', {}, 'سرتیتر و تصویر'), h('div', { class: 'items' },
-      item('سرتیتر', 'bpmn-icon-text-annotation', startHeader), item('تصویر', 'bpmn-icon-data-object', () => imgIn.click())),
-    h('p', { class: 'hint' }, 'سرتیتر و تصویر داخل فایل BPMN ذخیره می‌شوند و در نسخه‌ها و پوستر دیده می‌شوند.')));
-    const panel = h('div', { class: 'panel', hidden: true }, groups, h('p', { class: 'hint' }, 'روی یک مورد کلیک کنید، سپس در بوم کلیک کنید تا قرار گیرد.'));
-    const tab = h('button', { class: 'tab', onclick: () => { panel.hidden = !panel.hidden; tab.textContent = panel.hidden ? 'جعبه‌ابزار ◂' : 'بستن ▸'; } }, 'جعبه‌ابزار ◂');
-    stage.append(h('div', { class: 'tray' }, tab, panel));
   }
 
   async function editMeta() {

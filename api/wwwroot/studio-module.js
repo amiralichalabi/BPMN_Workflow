@@ -73,17 +73,28 @@
     gfx.style.fill = c.fill; gfx.style.stroke = c.stroke;
   }
 
+  // Label text is centred explicitly: bpmn-js positions each line for left-to-right text, which pushes Persian text to the right.
+  const NO_CENTER = ['bpmn:Participant', 'bpmn:Lane', 'bpmn:TextAnnotation', 'bpmn:Group'];
+  function centerTexts(parent, el) {
+    const bo = el.businessObject;
+    if (!bo || NO_CENTER.includes(bo.$type) || !el.width) return;
+    const cx = el.width / 2;
+    parent.querySelectorAll('text.djs-label').forEach((t) => {
+      t.setAttribute('text-anchor', 'middle');
+      t.querySelectorAll('tspan').forEach((ts) => ts.setAttribute('x', cx));
+    });
+  }
+
   function StudioRenderer(eventBus, bpmnRenderer) {
     eventBus.on('render.shape', 1500, function (evt, ctx) {
       const el = ctx.element, bo = el.businessObject;
-      if (!bo) return;
+      if (!bo) return undefined;
       const ext = studioExt(bo);
       if (ext && ext.$type === 'studio:Image') return drawImage(ctx.gfx, el, ext);
       if (ext && ext.$type === 'studio:Header') return drawHeader(ctx.gfx, el, bo);
-      const key = colorKey(bo.$type);
-      if (!key) return undefined;            // let the default renderer draw it
+      const key = el.labelTarget ? null : colorKey(bo.$type);
       const gfx = bpmnRenderer.drawShape(ctx.gfx, el);
-      try { colorize(gfx, el, key); } catch (e) { /* cosmetic only */ }
+      try { if (key) colorize(gfx, el, key); centerTexts(ctx.gfx, el); } catch (e) { /* cosmetic only */ }
       return gfx;
     });
   }
@@ -105,8 +116,97 @@
   const RendererModule = { __init__: ['studioRenderer'], studioRenderer: ['type', StudioRenderer] };
   const CleanupModule = { __init__: ['subProcessCleanup'], subProcessCleanup: ['type', SubProcessCleanup] };
 
+  /* "Sheet of paper" model: a white page of fixed base size that grows (in steps) when elements get close to its
+     edge, never scrolls beyond itself, and draws the grid only inside the page. */
+  function createPage(inst, opts) {
+    const canvas = inst.get('canvas'), reg = inst.get('elementRegistry'), eventBus = inst.get('eventBus');
+    const st = { w: opts.w || 1587, h: opts.h || 1123, grid: !!opts.grid, bounds: null, busy: false, raf: 0 };
+    const layer = canvas.getLayer('studio-page', -2);
+    const MARGIN = 80, STEP = 100, PAD = 120;
+
+    function content() {
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      reg.forEach((el) => {
+        const pts = el.waypoints ? el.waypoints : (el.width ? [{ x: el.x, y: el.y }, { x: el.x + el.width, y: el.y + el.height }] : []);
+        pts.forEach((p) => { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); });
+      });
+      return Number.isFinite(x1) ? { x1, y1, x2, y2 } : null;
+    }
+    function compute() {
+      let b = { x1: 0, y1: 0, x2: st.w, y2: st.h };
+      const c = content();
+      if (c) b = {
+        x1: Math.min(0, Math.floor((c.x1 - MARGIN) / STEP) * STEP), y1: Math.min(0, Math.floor((c.y1 - MARGIN) / STEP) * STEP),
+        x2: Math.max(st.w, Math.ceil((c.x2 + MARGIN) / STEP) * STEP), y2: Math.max(st.h, Math.ceil((c.y2 + MARGIN) / STEP) * STEP),
+      };
+      return b;
+    }
+    function pattern(id, size, color, w) {
+      const p = mk('pattern', { id, width: size, height: size, patternUnits: 'userSpaceOnUse' });
+      p.appendChild(mk('path', { d: `M${size} 0H0V${size}`, fill: 'none', stroke: color, 'stroke-width': w }));
+      return p;
+    }
+    function draw() {
+      const b = st.bounds, W = b.x2 - b.x1, H = b.y2 - b.y1;
+      layer.replaceChildren();
+      const defs = mk('defs', {});
+      defs.appendChild(pattern('sg-minor', 10, '#e6ebf1', 0.6));
+      defs.appendChild(pattern('sg-major', 100, '#cdd6e0', 1));
+      layer.appendChild(defs);
+      layer.appendChild(mk('rect', { x: b.x1, y: b.y1, width: W, height: H, fill: '#ffffff', stroke: '#b9c4d0', 'stroke-width': 1.5, class: 'studio-sheet', 'pointer-events': 'none' }));
+      if (st.grid) {
+        layer.appendChild(mk('rect', { x: b.x1, y: b.y1, width: W, height: H, fill: 'url(#sg-minor)', 'pointer-events': 'none' }));
+        layer.appendChild(mk('rect', { x: b.x1, y: b.y1, width: W, height: H, fill: 'url(#sg-major)', 'pointer-events': 'none' }));
+      }
+    }
+    function clamp() {
+      const b = st.bounds;
+      if (st.busy || !b) return;
+      const vb = canvas.viewbox();
+      if (!vb || !vb.width) return;
+      const minX = b.x1 - PAD, maxX = b.x2 + PAD, minY = b.y1 - PAD, maxY = b.y2 + PAD;
+      const nx = vb.width >= maxX - minX ? (minX + maxX) / 2 - vb.width / 2 : Math.min(Math.max(vb.x, minX), maxX - vb.width);
+      const ny = vb.height >= maxY - minY ? (minY + maxY) / 2 - vb.height / 2 : Math.min(Math.max(vb.y, minY), maxY - vb.height);
+      if (Math.abs(nx - vb.x) > 0.5 || Math.abs(ny - vb.y) > 0.5) {
+        st.busy = true;
+        try { canvas.viewbox({ x: nx, y: ny, width: vb.width, height: vb.height }); } finally { st.busy = false; }
+      }
+    }
+    function refresh(force) {
+      const nb = compute(), o = st.bounds;
+      if (!force && o && nb.x1 === o.x1 && nb.y1 === o.y1 && nb.x2 === o.x2 && nb.y2 === o.y2) return;
+      st.bounds = nb; draw(); clamp();
+    }
+    function fit() {
+      if (!st.bounds) refresh(true);
+      const b = st.bounds, size = canvas.getSize(), W = b.x2 - b.x1, H = b.y2 - b.y1, m = 40;
+      const scale = Math.min(size.width / (W + 2 * m), size.height / (H + 2 * m));
+      const vw = size.width / scale, vh = size.height / scale;
+      st.busy = true;
+      try { canvas.viewbox({ x: b.x1 + W / 2 - vw / 2, y: b.y1 + H / 2 - vh / 2, width: vw, height: vh }); } finally { st.busy = false; }
+    }
+    const later = () => { cancelAnimationFrame(st.raf); st.raf = requestAnimationFrame(() => refresh(false)); };
+    eventBus.on('canvas.viewbox.changed', clamp);
+    eventBus.on(['commandStack.changed', 'elements.changed', 'import.done'], later);
+    refresh(true);
+    return {
+      refresh, fit, clamp,
+      bounds: () => st.bounds,
+      setGrid(on) { st.grid = !!on; if (st.bounds) draw(); },
+      setSize(w, h) { st.w = w; st.h = h; refresh(true); },
+      destroy() { cancelAnimationFrame(st.raf); },
+    };
+  }
+
+  // Load the fonts before bpmn-js measures any text (otherwise the first measurement uses a fallback font).
+  function ready() {
+    if (!document.fonts || !document.fonts.load) return Promise.resolve();
+    const loads = Promise.all(['400 13px Vazirmatn', '700 13px Vazirmatn', '400 13px StudioLatin'].map((f) => document.fonts.load(f, 'آب ab').catch(() => {})));
+    return Promise.race([loads, new Promise((r) => setTimeout(r, 2500))]);
+  }
+
   window.StudioBpmn = {
-    NS, FONT_CSS, DEFAULT_STYLE,
+    NS, FONT_CSS, DEFAULT_STYLE, page: createPage, ready,
     getStyle: () => state.style,
     setStyle(s) { state.style = { font: s.font, fontSize: s.fontSize, colors: Object.assign({}, DEFAULT_STYLE.colors, s.colors) }; },
     options(kind) {

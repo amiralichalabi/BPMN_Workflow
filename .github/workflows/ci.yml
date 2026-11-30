@@ -14,3 +14,37 @@ jobs:
           for i in $(seq 1 60); do curl -fs localhost:8080/health && break; sleep 3; done
           docker compose logs studio | tail -n 30
           bash scripts/smoke.sh
+  e2e:
+    name: browser tests (real bpmn-js)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Fetch editor bundle and Vazirmatn font into the app
+        run: |
+          A="$RUNNER_TEMP/assets"; mkdir -p "$A" && cd "$A"
+          npm init -y > /dev/null
+          npm install bpmn-js@17.11.1 vazirmatn --ignore-scripts --no-audit --no-fund
+          L="$GITHUB_WORKSPACE/api/wwwroot/lib"
+          mkdir -p "$L/17.11.1" "$L/fonts"
+          cp node_modules/bpmn-js/dist/bpmn-modeler.production.min.js node_modules/bpmn-js/dist/bpmn-navigated-viewer.production.min.js "$L/17.11.1/"
+          cp -r node_modules/bpmn-js/dist/assets "$L/17.11.1/assets"
+          find node_modules/vazirmatn -name 'Vazirmatn*.woff2' -exec cp {} "$L/fonts/" \;
+          ls -la "$L/fonts"
+      - name: Install Playwright
+        working-directory: tests/e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Run browser tests
+        working-directory: tests/e2e
+        run: mkdir -p shots && npx playwright test
+      - name: Upload screenshots and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-screenshots
+          path: |
+            tests/e2e/shots
+            tests/e2e/report

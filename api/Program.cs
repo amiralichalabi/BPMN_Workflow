@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
@@ -90,7 +91,7 @@ using (var scope = app.Services.CreateScope())
         try
         {
             await db.Database.EnsureCreatedAsync();
-            foreach (var sql in AppDb.HardeningSql) await db.Database.ExecuteSqlRawAsync(sql);
+            foreach (var (guard, body) in AppDb.HardeningSql) await db.Database.ExecuteSqlRawAsync(guard + " EXEC sp_executesql {0};", body);
             break;
         }
         catch (Exception ex) when (attempt < 30)
@@ -264,9 +265,11 @@ app.MapGet("/api/audit", async (AppDb db) =>
     .RequireAuthorization("Admin");
 
 // ---------- diagrams ----------
-app.MapGet("/api/diagrams", async (AppDb db) =>
+app.MapGet("/api/diagrams", async (bool? archived, HttpContext ctx, AppDb db) =>
 {
-    var rows = await db.Diagrams.AsNoTracking().Where(d => !d.Archived).OrderByDescending(d => d.UpdatedAt).Take(500).ToListAsync();
+    var wantArchived = archived == true;
+    if (wantArchived && !ctx.User.IsInRole("admin")) return Api.Err(403, "فقط مدیر می‌تواند بایگانی را ببیند");
+    var rows = await db.Diagrams.AsNoTracking().Where(d => d.Archived == wantArchived).OrderByDescending(d => d.UpdatedAt).Take(500).ToListAsync();
     return Results.Ok(rows.Select(Dto));   // searching/sorting happens in the browser: instant, no server round-trips
 });
 
@@ -297,10 +300,10 @@ app.MapPost("/api/diagrams", async (CreateDiagramRequest req, HttpContext ctx, A
     return Results.Ok(Dto(d));
 }).RequireAuthorization("Designer");
 
-app.MapGet("/api/diagrams/{id:guid}", async (Guid id, AppDb db) =>
+app.MapGet("/api/diagrams/{id:guid}", async (Guid id, HttpContext ctx, AppDb db) =>
 {
     var d = await db.Diagrams.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
-    return d is null ? Api.Err(404, "نمودار یافت نشد") : Results.Ok(Dto(d));
+    return d is null || (d.Archived && !ctx.User.IsInRole("admin")) ? Api.Err(404, "نمودار یافت نشد") : Results.Ok(Dto(d));
 });
 
 app.MapPatch("/api/diagrams/{id:guid}", async (Guid id, PatchDiagramRequest req, HttpContext ctx, AppDb db) =>
@@ -323,15 +326,51 @@ app.MapPost("/api/diagrams/{id:guid}/archive", async (Guid id, HttpContext ctx, 
 {
     var d = await db.Diagrams.FirstOrDefaultAsync(x => x.Id == id);
     if (d is null) return Api.Err(404, "نمودار یافت نشد");
-    d.Archived = true;   // never deleted: history stays intact
+    d.Archived = true;   // reversible: every version stays, share links stop working
     await db.SaveChangesAsync();
-    await Audit.Log(db, ctx, "diagram_archived", id);
+    await Audit.Log(db, ctx, "diagram_archived", id, new { d.Title });
     return Results.Ok();
-}).RequireAuthorization("Designer");
+}).RequireAuthorization("Admin");
+
+app.MapPost("/api/diagrams/{id:guid}/restore", async (Guid id, HttpContext ctx, AppDb db) =>
+{
+    var d = await db.Diagrams.FirstOrDefaultAsync(x => x.Id == id);
+    if (d is null) return Api.Err(404, "نمودار یافت نشد");
+    d.Archived = false;
+    await db.SaveChangesAsync();
+    await Audit.Log(db, ctx, "diagram_restored", id, new { d.Title });
+    return Results.Ok();
+}).RequireAuthorization("Admin");
+
+// Permanent delete: only for an already-archived diagram, only after typing its exact name. The audit trail keeps a record.
+app.MapDelete("/api/diagrams/{id:guid}", async (Guid id, [FromBody] PurgeRequest req, HttpContext ctx, AppDb db) =>
+{
+    var d = await db.Diagrams.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
+    if (d is null) return Api.Err(404, "نمودار یافت نشد");
+    if (!d.Archived) return Api.Err(409, "ابتدا گردش کار را بایگانی کنید");
+    if (!string.Equals((req.ConfirmTitle ?? "").Trim(), d.Title, StringComparison.Ordinal))
+        return Api.Err(400, "نام تایپ‌شده با نام گردش کار یکی نیست");
+    var strategy = db.Database.CreateExecutionStrategy();
+    await strategy.ExecuteAsync(async () =>
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        // lets the SQL Server trigger accept deletes for THIS diagram only, inside this transaction only
+        await db.Database.ExecuteSqlRawAsync("EXEC sp_set_session_context @key = N'purge_diagram', @value = {0};", id.ToString().ToUpperInvariant());
+        await db.Versions.Where(v => v.DiagramId == id).ExecuteDeleteAsync();
+        await db.Tags.Where(t => t.DiagramId == id).ExecuteDeleteAsync();
+        await db.Shares.Where(x => x.DiagramId == id).ExecuteDeleteAsync();
+        await db.Diagrams.Where(x => x.Id == id).ExecuteDeleteAsync();
+        await db.Database.ExecuteSqlRawAsync("EXEC sp_set_session_context @key = N'purge_diagram', @value = NULL;");
+        await tx.CommitAsync();
+    });
+    await Audit.Log(db, ctx, "diagram_purged", id, new { d.Title, system = d.SystemName });
+    return Results.Ok();
+}).RequireAuthorization("Admin");
 
 // ---------- versions (the git-like part) ----------
-app.MapGet("/api/diagrams/{id:guid}/versions", async (Guid id, AppDb db) =>
+app.MapGet("/api/diagrams/{id:guid}/versions", async (Guid id, ClaimsPrincipal user, AppDb db) =>
 {
+    if (await IsHidden(db, user, id)) return Api.Err(404, "نمودار یافت نشد");
     var vs = await db.Versions.AsNoTracking().Where(v => v.DiagramId == id).OrderByDescending(v => v.Number)
         .Select(v => new { v.Number, v.Message, v.Author, v.CreatedAt, v.ContentHash, v.Added, v.Removed, v.Changed, v.Moved, v.SizeBytes })
         .ToListAsync();   // Xml column is NOT loaded here: keeps the list fast
@@ -344,8 +383,9 @@ app.MapGet("/api/diagrams/{id:guid}/versions", async (Guid id, AppDb db) =>
     }));
 });
 
-app.MapGet("/api/diagrams/{id:guid}/versions/{n:int}", async (Guid id, int n, AppDb db) =>
+app.MapGet("/api/diagrams/{id:guid}/versions/{n:int}", async (Guid id, int n, ClaimsPrincipal user, AppDb db) =>
 {
+    if (await IsHidden(db, user, id)) return Api.Err(404, "نمودار یافت نشد");
     var v = await db.Versions.AsNoTracking().FirstOrDefaultAsync(x => x.DiagramId == id && x.Number == n);
     if (v is null) return Api.Err(404, "نسخه یافت نشد");
     return Results.Ok(new { number = v.Number, message = v.Message, author = v.Author, createdAt = v.CreatedAt, hash = v.ContentHash[..8], xml = v.Xml });
@@ -373,13 +413,14 @@ app.MapPost("/api/diagrams/{id:guid}/preview", async (Guid id, PreviewRequest re
     return Results.Ok(new { headVersion = d.HeadVersion, items = BpmnDiff.Compare(head.Xml, req.Xml!) });
 }).RequireAuthorization("Designer");
 
-app.MapGet("/api/diagrams/{id:guid}/diff", async (Guid id, int from, int to, AppDb db) =>
+app.MapGet("/api/diagrams/{id:guid}/diff", async (Guid id, [FromQuery(Name = "from")] int fromVersion, [FromQuery(Name = "to")] int toVersion, ClaimsPrincipal user, AppDb db) =>
 {
-    var vs = await db.Versions.AsNoTracking().Where(v => v.DiagramId == id && (v.Number == from || v.Number == to)).ToListAsync();
-    var a = vs.FirstOrDefault(v => v.Number == from);
-    var b = vs.FirstOrDefault(v => v.Number == to);
+    if (await IsHidden(db, user, id)) return Api.Err(404, "نمودار یافت نشد");
+    var vs = await db.Versions.AsNoTracking().Where(v => v.DiagramId == id && (v.Number == fromVersion || v.Number == toVersion)).ToListAsync();
+    var a = vs.FirstOrDefault(v => v.Number == fromVersion);
+    var b = vs.FirstOrDefault(v => v.Number == toVersion);
     if (a is null || b is null) return Api.Err(404, "نسخه یافت نشد");
-    return Results.Ok(new { from, to, fromXml = a.Xml, toXml = b.Xml, items = BpmnDiff.Compare(a.Xml, b.Xml) });
+    return Results.Ok(new { fromVersion, toVersion, fromXml = a.Xml, toXml = b.Xml, items = BpmnDiff.Compare(a.Xml, b.Xml) });
 });
 
 // ---------- tags ----------
@@ -414,6 +455,7 @@ app.MapGet("/api/diagrams/{id:guid}/shares", async (Guid id, AppDb db) =>
 app.MapPost("/api/diagrams/{id:guid}/shares", async (Guid id, ShareRequest req, HttpContext ctx, AppDb db) =>
 {
     if (!await db.Versions.AnyAsync(v => v.DiagramId == id && v.Number == req.Version)) return Api.Err(404, "نسخه یافت نشد");
+    if (await db.Diagrams.AnyAsync(d => d.Id == id && d.Archived)) return Api.Err(409, "این نمودار بایگانی شده است");
     var token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(24));
     db.Shares.Add(new ShareLink { Token = token, DiagramId = id, VersionNumber = req.Version, CreatedBy = Api.UserName(ctx) });
     await db.SaveChangesAsync();
@@ -438,6 +480,7 @@ app.MapGet("/api/public/{token}", async (string token, HttpContext ctx, AppDb db
     var s = await db.Shares.AsNoTracking().FirstOrDefaultAsync(x => x.Token == token && !x.Revoked);
     if (s is null) return Api.Err(404, "پیوند معتبر نیست یا لغو شده است");
     var d = await db.Diagrams.AsNoTracking().FirstAsync(x => x.Id == s.DiagramId);
+    if (d.Archived) return Api.Err(404, "پیوند معتبر نیست یا لغو شده است");
     var v = await db.Versions.AsNoTracking().FirstAsync(x => x.DiagramId == s.DiagramId && x.Number == s.VersionNumber);
     return Results.Ok(new { title = d.Title, system = d.SystemName, number = v.Number, createdAt = v.CreatedAt, author = v.Author, hash = v.ContentHash[..8], xml = v.Xml, style = await StyleStore.Load(db) });
 }).AllowAnonymous().RequireRateLimiting("public");
@@ -463,8 +506,14 @@ app.Run();
 static object Dto(Diagram d) => new
 {
     id = d.Id, title = d.Title, system = d.SystemName, actor = d.Actor, role = d.Role, description = d.Description, headVersion = d.HeadVersion,
-    createdBy = d.CreatedBy, createdAt = d.CreatedAt, updatedBy = d.UpdatedBy, updatedAt = d.UpdatedAt
+    createdBy = d.CreatedBy, createdAt = d.CreatedAt, updatedBy = d.UpdatedBy, updatedAt = d.UpdatedAt, archived = d.Archived
 };
+
+static async Task<bool> IsHidden(AppDb db, ClaimsPrincipal user, Guid id)
+{
+    var archived = await db.Diagrams.AsNoTracking().Where(d => d.Id == id).Select(d => (bool?)d.Archived).FirstOrDefaultAsync();
+    return archived is null || (archived == true && !user.IsInRole("admin"));
+}
 
 static string RandomPassword()
 {
