@@ -2,7 +2,11 @@
 # For a real SQL Server use docker-compose.prod.yml instead.
 services:
   studio:
-    build: .
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-alpine}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
     ports:
       - "8080:8080"
     environment:

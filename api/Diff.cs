@@ -47,7 +47,10 @@ public static class BpmnDiff
             if (defs.Count > 0) props["eventDefinition"] = string.Join(",", defs);
             var studioEl = e.Element(M + "extensionElements")?.Elements().FirstOrDefault(x => x.Name.Namespace == Studio);
             var kind = studioEl?.Name.LocalName;
-            var typeName = kind == "image" ? "studioImage" : kind == "header" ? "studioHeader" : e.Name.LocalName;
+            var typeName = kind == "image" ? "studioImage" : kind == "header" ? "studioHeader" : kind == "milestone" ? "studioMilestone" : e.Name.LocalName;
+            if (kind == "header")   // title / author / version / description / direction of the diagram header
+                foreach (var at in studioEl!.Attributes().Where(x => x.Name.Namespace == XNamespace.None))
+                    props["header_" + at.Name.LocalName] = at.Value;
             if (kind == "image")   // compare the picture by hash, never by its (huge) data URI
                 props["image"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                     System.Text.Encoding.UTF8.GetBytes(studioEl!.Attribute("src")?.Value ?? ""))).ToLowerInvariant()[..12];

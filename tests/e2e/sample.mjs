@@ -23,3 +23,18 @@ export const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmndi:BPMNPlane></bpmndi:BPMNDiagram>
 </bpmn:definitions>`;
 
+
+// A diagram header (title box + Author / Version / Description) and a milestone, as saved by the studio.
+export const HEADER_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:studio="http://bpmn-studio.local/schema" id="D2" targetNamespace="http://x">
+  <bpmn:process id="P2" isExecutable="false">
+    <bpmn:task id="T" name="فعالیت"/>
+    <bpmn:textAnnotation id="H"><bpmn:extensionElements><studio:header title="Diagram 1" author="Amirali.Chalabi" version="1.0" description="" dir="ltr"/></bpmn:extensionElements><bpmn:text>Diagram 1</bpmn:text></bpmn:textAnnotation>
+    <bpmn:textAnnotation id="M"><bpmn:extensionElements><studio:milestone/></bpmn:extensionElements><bpmn:text>مایل‌استون ۱</bpmn:text></bpmn:textAnnotation>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BD2"><bpmndi:BPMNPlane id="BP2" bpmnElement="P2">
+    <bpmndi:BPMNShape id="H_di" bpmnElement="H"><dc:Bounds x="40" y="30" width="380" height="190"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="M_di" bpmnElement="M"><dc:Bounds x="460" y="30" width="300" height="400"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="T_di" bpmnElement="T"><dc:Bounds x="520" y="140" width="100" height="80"/></bpmndi:BPMNShape>
+  </bpmndi:BPMNPlane></bpmndi:BPMNDiagram>
+</bpmn:definitions>`;

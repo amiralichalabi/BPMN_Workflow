@@ -29,11 +29,12 @@ function modal(title, body, actions = [], big = false) {
   return { close, el: dlg };
 }
 function closePopover() { if (S.pop) { S.pop._off && S.pop._off(); S.pop.remove(); S.pop = null; } }
-function popover(anchor, content) {
+function popover(anchor, content, opts = {}) {
   closePopover();
   const pop = h('div', { class: 'pop', role: 'dialog' }, content);
   host().append(pop);
-  const r = anchor.getBoundingClientRect(), w = Math.min(380, innerWidth * 0.94);
+  const r = anchor.getBoundingClientRect(), w = opts.width || Math.min(380, innerWidth * 0.94);
+  pop.style.width = w + 'px';
   pop.style.top = Math.max(8, Math.min(r.bottom + 6, innerHeight - 140)) + 'px';
   pop.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px';
   const outside = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) closePopover(); };
@@ -43,17 +44,22 @@ function popover(anchor, content) {
   S.pop = pop; return pop;
 }
 
+function userMenu(e) {
+  const item = (label, fn, cls = '') => h('button', { class: 'btn ' + cls, onclick: () => { closePopover(); fn(); } }, label);
+  popover(e.currentTarget, h('div', { class: 'menu' },
+    h('div', { class: 'umeta' }, h('b', {}, S.user.username), h('small', {}, ROLE_FA[S.user.role])),
+    item('⚙ تنظیمات ظاهر', openSettings), item('تغییر رمز عبور', changePassword),
+    item('خروج', async () => { await http('/api/auth/logout', { method: 'POST' }).catch(() => {}); S.user = null; S.styleLoaded = false; location.hash = '#/'; route(); }, 'danger')), { width: 230 });
+}
 function shell(content, wide) {
   const onLib = !location.hash.startsWith('#/admin');
   root.replaceChildren(h('div', { class: 'page' },
-    h('div', { class: 'top' },
-      h('a', { class: 'brand', href: '#/' }, h('i'), 'استودیوی BPMN'),
+    h('header', { class: 'top' },
+      h('a', { class: 'brand', href: '#/' }, brandMark(24), h('span', {}, 'استودیوی BPMN')),
       h('nav', {}, h('a', { href: '#/', class: onLib ? 'on' : '' }, 'گردش‌کارها'),
         S.user.role === 'admin' ? h('a', { href: '#/admin', class: onLib ? '' : 'on' }, 'مدیریت') : null),
-      h('span', { class: 'who' }, `${S.user.username} (${ROLE_FA[S.user.role]})`),
-      h('button', { class: 'btn small', onclick: openSettings }, '⚙ تنظیمات'),
-      h('button', { class: 'btn small', onclick: changePassword }, 'رمز عبور'),
-      h('button', { class: 'btn small', onclick: async () => { await http('/api/auth/logout', { method: 'POST' }).catch(() => {}); S.user = null; S.styleLoaded = false; location.hash = '#/'; route(); } }, 'خروج')),
+      h('button', { class: 'userchip', onclick: userMenu, 'aria-label': 'منوی کاربر', 'aria-haspopup': 'menu' },
+        h('span', { class: 'avatar' }, S.user.username.slice(0, 1).toUpperCase()), h('span', { class: 'uname' }, S.user.username), h('small', {}, '▾'))),
     h('main', { class: wide ? 'wide' : '' }, content)));
 }
 
@@ -138,7 +144,8 @@ async function route() {
 }
 function teardownEditor() {
   if (!S.ed) return;
-  document.removeEventListener('keydown', S.ed.onKey);
+  window.removeEventListener('keydown', S.ed.onKey, true);
+  StudioBpmn.headerHandler = null;
   document.removeEventListener('fullscreenchange', S.ed.onFs);
   try { S.ed.ro && S.ed.ro.disconnect(); S.ed.page && S.ed.page.destroy(); S.ed.dock && S.ed.dock._close && S.ed.dock._close(); } catch {}
   try { S.ed.modeler && S.ed.modeler.destroy(); } catch {}
@@ -150,16 +157,20 @@ function teardownEditor() {
 function viewLogin() {
   const u = h('input', { type: 'text', autocomplete: 'username', autofocus: true });
   const p = h('input', { type: 'password', autocomplete: 'current-password' });
-  const msg = h('p', { class: 'err' });
-  root.replaceChildren(h('form', {
-    class: 'login', onsubmit: async (ev) => {
-      ev.preventDefault(); msg.textContent = '';
-      try { S.user = await http('/api/auth/login', { method: 'POST', body: { username: u.value, password: p.value } }); route(); }
-      catch (e) { msg.textContent = e.message; }
-    },
-  }, h('h1', {}, 'استودیوی BPMN'), h('p', { class: 'muted' }, 'طراحی، نسخه‌بندی و نمایش فرایندها'),
-  h('label', {}, 'نام کاربری'), u, h('label', {}, 'رمز عبور'), p, msg,
-  h('p', { style: 'margin-top:1rem' }, h('button', { class: 'btn primary', type: 'submit' }, 'ورود'))));
+  const msg = h('p', { class: 'err', role: 'alert' });
+  const feat = (t) => h('li', {}, h('span', { class: 'tick' }, '✓'), t);
+  root.replaceChildren(h('div', { class: 'loginwrap' },
+    h('section', { class: 'loginhero' }, h('div', { class: 'logomark' }, brandMark(40)), h('h1', {}, 'استودیوی BPMN'),
+      h('p', {}, 'طراحی، نسخه‌بندی و نمایش فرایندها با علامت‌های استاندارد BPMN 2.0'), loginArt(),
+      h('ul', { class: 'feats' }, feat('نسخه‌بندی شبیه Git با مقایسه‌ی تصویری تغییرات'), feat('پوستر قابل چاپ و اشتراک‌گذاری'), feat('ورود و خروج فایل‌های BPMN و XML'))),
+    h('form', {
+      class: 'login', onsubmit: async (ev) => {
+        ev.preventDefault(); msg.textContent = '';
+        try { S.user = await http('/api/auth/login', { method: 'POST', body: { username: u.value, password: p.value } }); route(); }
+        catch (e) { msg.textContent = e.message; }
+      },
+    }, h('h2', {}, 'ورود به سامانه'), h('label', {}, 'نام کاربری'), u, h('label', {}, 'رمز عبور'), p, msg,
+    h('p', { style: 'margin-top:1.2rem' }, h('button', { class: 'btn primary wide', type: 'submit' }, 'ورود')))));
 }
 
 /* ================= workflow form (new / edit) ================= */
@@ -197,6 +208,8 @@ async function viewLibrary() {
   const st = { q: '', system: '', sort: 'updatedAt', dir: -1, rows: [], open: new Set(), archived: false };
   const isAdmin = S.user.role === 'admin';
   const tbody = h('tbody'), count = h('span', { class: 'muted' });
+  const statCount = h('b', {}, '—'), statSys = h('b', {}, '—'), statLast = h('b', {}, '—');
+  const stat = (label, el) => h('div', { class: 'stat' }, el, h('small', {}, label));
   const sysSel = h('select', { onchange: (e) => { st.system = e.target.value; draw(); } }, h('option', { value: '' }, 'همه سامانه‌ها'));
   const q = h('input', { type: 'search', placeholder: 'جست‌وجو در همه‌ی ستون‌ها…', oninput: (e) => { st.q = e.target.value; draw(); } });
   const COLS = [['system', 'سامانه'], ['title', 'نام گردش کار'], ['actor', 'عامل'], ['role', 'نقش'], ['createdBy', 'ثبت‌کننده'], ['createdAt', 'تاریخ ثبت'], ['updatedAt', 'آخرین تغییر'], ['headVersion', 'نسخه']];
@@ -217,7 +230,8 @@ async function viewLibrary() {
       } }, '☰');
       const tr = h('tr', { class: 'r' },
         h('td', {}, h('button', { class: 'btn small icon', 'aria-expanded': String(open), 'aria-label': 'جزئیات', onclick: () => { open ? st.open.delete(d.id) : st.open.add(d.id); draw(); } }, open ? '▾' : '◂')),
-        h('td', {}, h('span', { class: 'sysbadge' }, d.system || '—')), h('td', {}, h('b', {}, d.title), d.archived ? h('span', { class: 'chip changed', style: 'margin-inline-start:.4rem' }, 'بایگانی') : null), h('td', {}, d.actor || '—'), h('td', {}, d.role || '—'),
+        h('td', {}, h('span', { class: 'sysbadge', style: sysColor(d.system) }, d.system || '—')),
+        h('td', {}, h('div', { class: 'ttl2' }, h('b', {}, d.title, d.archived ? h('span', { class: 'chip changed', style: 'margin-inline-start:.4rem' }, 'بایگانی') : null), d.description ? h('small', { class: 'sub', title: d.description }, d.description) : null)), h('td', {}, d.actor || '—'), h('td', {}, d.role || '—'),
         h('td', {}, d.createdBy), h('td', {}, faDate(d.createdAt)), h('td', {}, fa(d.updatedAt)), h('td', {}, h('span', { class: 'vbadge ltr' }, 'v' + d.headVersion)),
         h('td', {}, h('span', { class: 'seg' }, hbtn, h('a', { class: 'btn small primary', href: '#/d/' + d.id }, 'باز کردن'), isAdmin ? adminBtn(d) : null)));
       const out = [tr];
@@ -228,7 +242,10 @@ async function viewLibrary() {
         h('div', { class: 'seg' }, h('a', { class: 'btn small primary', href: '#/d/' + d.id }, 'باز کردن در بوم'),
           h('a', { class: 'btn small', href: `/poster.html?d=${d.id}`, target: '_blank', rel: 'noopener' }, 'پوستر')))));
       return out;
-    }) : [h('tr', {}, h('td', { colspan: 10, class: 'empty' }, 'گردش کاری یافت نشد. ' + (isDesigner() ? 'با «گردش کار جدید» شروع کنید.' : '')))]));
+    }) : [h('tr', {}, h('td', { colspan: 10, class: 'empty' }, h('div', { class: 'emptyart' }, brandMark(40)), h('p', {}, 'گردش کاری یافت نشد.'), isDesigner() && !st.archived ? h('p', { class: 'muted' }, 'با «گردش کار جدید» شروع کنید.') : null))]));
+    statCount.textContent = num(st.rows.length);
+    statSys.textContent = num(new Set(st.rows.map((r) => r.system).filter(Boolean)).size);
+    statLast.textContent = st.rows.length ? faDate(st.rows.map((r) => r.updatedAt).sort().pop()) : '—';
   }
   const archBtn = isAdmin ? h('button', { class: 'btn', onclick: async () => { st.archived = !st.archived; archBtn.classList.toggle('on', st.archived); archBtn.textContent = st.archived ? 'نمایش گردش‌کارهای فعال' : 'بایگانی‌شده‌ها'; await load(); } }, 'بایگانی‌شده‌ها') : null;
   function adminBtn(d) {
@@ -251,7 +268,9 @@ async function viewLibrary() {
       draw();
     } catch (e) { tbody.replaceChildren(h('tr', {}, h('td', { colspan: 10, class: 'empty err' }, e.message))); }
   }
-  shell([h('div', { class: 'toolbar' }, q, sysSel, count, archBtn, isDesigner() ? h('button', { class: 'btn primary', onclick: async () => { await refreshSystems(); newDiagram(); } }, '＋ گردش کار جدید') : null),
+  shell([h('div', { class: 'phead' }, h('div', {}, h('h1', {}, 'گردش‌کارها'), h('p', { class: 'muted' }, 'همه‌ی فرایندهای ثبت‌شده با نسخه‌ها و تاریخچه‌شان')),
+    h('div', { class: 'stats' }, stat('گردش کار', statCount), stat('سامانه', statSys), stat('آخرین تغییر', statLast))),
+  h('div', { class: 'toolbar' }, h('div', { class: 'search' }, q), sysSel, count, archBtn, isDesigner() ? h('button', { class: 'btn primary', onclick: async () => { await refreshSystems(); newDiagram(); } }, '＋ گردش کار جدید') : null),
     h('div', { class: 'tablewrap' }, h('table', {}, thead, tbody))]);
   load();
 }
@@ -276,11 +295,14 @@ function purgeDlg(d, after) {
 }
 
 /* ================= version list (shared by table popover and editor popover) ================= */
-function chipsFor(v) {
+function chipsFor(v, tagCtx) {
   return h('div', { class: 'chips' },
     v.added ? h('span', { class: 'chip added' }, '+' + num(v.added)) : null, v.removed ? h('span', { class: 'chip removed' }, '−' + num(v.removed)) : null,
     v.changed ? h('span', { class: 'chip changed' }, '~' + num(v.changed)) : null, v.moved ? h('span', { class: 'chip moved' }, '↔' + num(v.moved)) : null,
-    v.tags.map((t) => h('span', { class: 'chip tag' }, '🏷 ' + t)));
+    v.tags.map((t) => h('span', { class: 'chip tag' }, '🏷 ' + t, tagCtx ? h('button', { class: 'x', title: 'حذف برچسب', 'aria-label': 'حذف برچسب ' + t, onclick: async (e) => {
+      e.stopPropagation();
+      try { await http(`/api/diagrams/${tagCtx.id}/tags/${encodeURIComponent(t)}`, { method: 'DELETE' }); toast('برچسب حذف شد'); closePopover(); } catch (err) { toast(err.message, true); }
+    } }, '×') : null)));
 }
 function versionList(id, versions, ctx) {
   const nums = versions.map((v) => v.number);
@@ -292,7 +314,7 @@ function versionList(id, versions, ctx) {
     versions.length > 1 ? h('div', { class: 'cmp' }, 'مقایسه', from, 'با', to, h('button', { class: 'btn small', onclick: () => { closePopover(); openDiff(id, +from.value, +to.value); } }, 'نمایش تغییرات')) : null,
     h('ul', { class: 'tl' }, versions.map((v) => h('li', { class: (v.number === ctx.head ? 'head ' : '') + (v.number === ctx.shown ? 'cur' : '') },
       h('div', {}, h('span', { class: 'vn ltr' }, 'v' + v.number), v.number === ctx.head ? ' (آخرین)' : '', v.number === ctx.shown ? ' · در حال نمایش' : ''),
-      h('div', {}, v.message), chipsFor(v),
+      h('div', {}, v.message), chipsFor(v, ctx.editor && isDesigner() ? { id } : null),
       h('div', { class: 'meta' }, `${v.author} · ${fa(v.createdAt)} · `, h('span', { class: 'ltr' }, v.hash)),
       h('div', { class: 'acts' },
         v.number !== ctx.shown ? h('a', { class: 'btn small primary', href: `#/d/${id}/v/${v.number}`, onclick: () => closePopover() }, 'باز کردن') : null,
@@ -322,12 +344,16 @@ const V = (label, icon, type, opts) => [label, icon, type, opts || {}];
 const DOCK_GROUPS = [
   [
     ['startEvent', 'رویداد شروع', [V('شروع ساده', 'bpmn-icon-start-event-none', 'bpmn:StartEvent'), V('پیام', 'bpmn-icon-start-event-message', 'bpmn:StartEvent', EVT('Message')), V('تایمر', 'bpmn-icon-start-event-timer', 'bpmn:StartEvent', EVT('Timer')),
-      V('شرطی', 'bpmn-icon-start-event-condition', 'bpmn:StartEvent', EVT('Conditional')), V('سیگنال', 'bpmn-icon-start-event-signal', 'bpmn:StartEvent', EVT('Signal'))]],
+      V('شرطی', 'bpmn-icon-start-event-condition', 'bpmn:StartEvent', EVT('Conditional')), V('سیگنال', 'bpmn-icon-start-event-signal', 'bpmn:StartEvent', EVT('Signal')),
+      V('چندگانه (Multiple)', 'bpmn-icon-start-event-multiple', 'bpmn:StartEvent', { ...EVT('Message'), extraDefs: ['Timer'] }),
+      V('چندگانه موازی (Parallel)', 'bpmn-icon-start-event-parallel-multiple', 'bpmn:StartEvent', { ...EVT('Message'), extraDefs: ['Timer'], parallelMultiple: true })]],
     ['intermediateEvent', 'رویداد میانی', [V('میانی ساده', 'bpmn-icon-intermediate-event-none', 'bpmn:IntermediateThrowEvent'), V('تایمر', 'bpmn-icon-intermediate-event-catch-timer', 'bpmn:IntermediateCatchEvent', EVT('Timer')),
       V('دریافت پیام', 'bpmn-icon-intermediate-event-catch-message', 'bpmn:IntermediateCatchEvent', EVT('Message')), V('ارسال پیام', 'bpmn-icon-intermediate-event-throw-message', 'bpmn:IntermediateThrowEvent', EVT('Message')),
       V('دریافت سیگنال', 'bpmn-icon-intermediate-event-catch-signal', 'bpmn:IntermediateCatchEvent', EVT('Signal')), V('ارسال سیگنال', 'bpmn-icon-intermediate-event-throw-signal', 'bpmn:IntermediateThrowEvent', EVT('Signal')),
       V('پیوند (Link)', 'bpmn-icon-intermediate-event-catch-link', 'bpmn:IntermediateCatchEvent', EVT('Link'))]],
     ['endEvent', 'رویداد پایان', [V('پایان ساده', 'bpmn-icon-end-event-none', 'bpmn:EndEvent'), V('پیام', 'bpmn-icon-end-event-message', 'bpmn:EndEvent', EVT('Message')), V('خطا', 'bpmn-icon-end-event-error', 'bpmn:EndEvent', EVT('Error')),
+      V('لغو (Cancel)', 'bpmn-icon-end-event-cancel', 'bpmn:EndEvent', EVT('Cancel')), V('جبران (Compensation)', 'bpmn-icon-end-event-compensation', 'bpmn:EndEvent', EVT('Compensate')),
+      V('چندگانه (Multiple)', 'bpmn-icon-end-event-multiple', 'bpmn:EndEvent', { ...EVT('Message'), extraDefs: ['Signal'] }),
       V('نهایی (Terminate)', 'bpmn-icon-end-event-terminate', 'bpmn:EndEvent', EVT('Terminate')), V('سیگنال', 'bpmn-icon-end-event-signal', 'bpmn:EndEvent', EVT('Signal')), V('Escalation', 'bpmn-icon-end-event-escalation', 'bpmn:EndEvent', EVT('Escalation'))]],
   ],
   [
@@ -339,13 +365,13 @@ const DOCK_GROUPS = [
       V('مبتنی بر رویداد', 'bpmn-icon-gateway-eventbased', 'bpmn:EventBasedGateway'), V('پیچیده', 'bpmn-icon-gateway-complex', 'bpmn:ComplexGateway')]],
     ['callActivity', 'فراخوانی فرایند', [V('فراخوانی فرایند', 'bpmn-icon-call-activity', 'bpmn:CallActivity')]],
   ],
-  [['participant', 'استخر (Pool)', [V('استخر', 'bpmn-icon-participant', 'bpmn:Participant'), V('افزودن Lane به استخر انتخاب‌شده', 'bpmn-icon-lane-insert-below', 'bpmn:Lane')]]],
+  [['participant', 'استخر (Pool)', [V('استخر', 'bpmn-icon-participant', 'bpmn:Participant'), V('افزودن Lane به استخر انتخاب‌شده', 'bpmn-icon-lane-insert-below', 'bpmn:Lane'), V('مایل‌استون (Milestone)', 'bpmn-icon-group', 'bpmn:Milestone')]]],
   [
     ['dataObject', 'شیء داده', [V('شیء داده', 'bpmn-icon-data-object', 'bpmn:DataObjectReference')]], ['dataStore', 'مخزن داده', [V('مخزن داده', 'bpmn-icon-data-store', 'bpmn:DataStoreReference')]],
     ['group', 'گروه', [V('گروه', 'bpmn-icon-group', 'bpmn:Group')]], ['annotation', 'یادداشت', [V('یادداشت', 'bpmn-icon-text-annotation', 'bpmn:TextAnnotation')]],
   ],
 ];
-const PAGES = { a4: [1123, 794, 'A4 افقی'], a3: [1587, 1123, 'A3 افقی'], a2: [2245, 1587, 'A2 افقی'], auto: [900, 640, 'خودکار (کوچک)'] };
+const PAGES = { a4: [1123, 794, 'A4 افقی'], a3: [1587, 1123, 'A3 افقی'], a2: [2245, 1587, 'A2 افقی'], auto: [900, 640, 'خودکار (کوچک)'], inf: [1587, 1123, 'بی‌نهایت'] };
 function loadPageKey() { try { const k = localStorage.getItem('studio.page'); return PAGES[k] ? k : 'a3'; } catch { return 'a3'; } }
 const SWATCHES = [['آبی', '#dbeafe', '#1d4ed8'], ['سبز', '#dcfce7', '#15803d'], ['زرد', '#fef9c3', '#ca8a04'], ['قرمز', '#fee2e2', '#b91c1c'], ['بنفش', '#ede9fe', '#6d28d9'], ['خاکستری', '#e5e7eb', '#374151']];
 
@@ -460,9 +486,12 @@ function buildDock(ed, ops) {
 
   const collapsedKey = 'studio.dock';
   const dock = h('div', { class: 'dock', dir: 'ltr' });
+  const flat = Object.fromEntries([...DOCK_GROUPS[0], ...DOCK_GROUPS[1]].map((c) => [c[0], c]));
+  const sub = [flat.subProcess[0], flat.subProcess[1], [...flat.subProcess[2], ...flat.callActivity[2]]];
+  const layout = [['startEvent', 'task', null, 'gateway', 'intermediateEvent', 'endEvent'].map((k) => (k ? flat[k] : sub)), DOCK_GROUPS[2], DOCK_GROUPS[3]];
   const body = h('div', { class: 'dbody' },
     h('div', { class: 'cells' }, toolCells), toolCells.length ? h('hr') : null,
-    DOCK_GROUPS.map((g) => [h('div', { class: 'cells' }, g.map(([k, t, v]) => cell(k, t, v))), h('hr')]),
+    layout.map((g) => [h('div', { class: 'cells' }, g.map(([k, t, v]) => cell(k, t, v))), h('hr')]),
     h('div', { class: 'cells' }, special), h('hr'), h('div', { class: 'cells' }, h('div', { class: 'cell wide' }, gearBtn)));
   const toggle = h('button', { class: 'collapse', title: 'جمع/باز کردن جعبه‌ابزار', 'aria-label': 'جمع/باز کردن جعبه‌ابزار', onclick: () => {
     dock.classList.toggle('collapsed'); toggle.textContent = dock.classList.contains('collapsed') ? '▶' : '◀';
@@ -506,7 +535,7 @@ async function viewEditor(id, vNum) {
       if (k === 'png') download(await svgToPng((await cur().saveSVG()).svg), base + '.png');
       if (k === 'pdf') window.open(`/poster.html?d=${id}&v=${ed.shown}#print`, '_blank', 'noopener');
     } catch (err) { toast(err.message, true); }
-  } }, h('option', { value: '' }, 'خروجی…'), h('option', { value: 'bpmn' }, 'BPMN 2.0 (‎.bpmn‎) — مناسب Bizagi'), h('option', { value: 'xml' }, 'XML (‎.xml‎)'),
+  } }, h('option', { value: '' }, 'خروجی…'), h('option', { value: 'bpmn' }, 'BPMN 2.0 (‎.bpmn‎)'), h('option', { value: 'xml' }, 'XML (‎.xml‎)'),
   h('option', { value: 'svg' }, 'تصویر SVG'), h('option', { value: 'png' }, 'تصویر PNG'), h('option', { value: 'pdf' }, 'پوستر / PDF'));
 
   const histBtn = h('button', { class: 'btn icon', title: 'تاریخچه نسخه‌ها', 'aria-label': 'تاریخچه نسخه‌ها', onclick: async (e) => {
@@ -532,7 +561,10 @@ async function viewEditor(id, vNum) {
     ed.shown !== head ? h('a', { class: 'btn small', href: '#/d/' + id }, 'بازگشت به آخرین نسخه') : null,
     isDesigner() && ed.shown !== head && !ed.d.archived ? h('button', { class: 'btn small primary', onclick: () => restore(id, ed.shown, head) }, 'بازگردانی این نسخه') : null);
 
-  const cvwrap = h('div', { class: 'cvwrap' }, mod, vw);
+  const coordEl = h('span', { class: 'coord' }, '0 × 0 px'), selEl = h('span', {}, ''), zoomEl = h('span', {}, ''), pageEl = h('span', {}, '');
+  const backBtn = h('button', { class: 'btn primary backbtn', hidden: true, onclick: () => toDiagram() }, '↩ بازگشت به نمودار');
+  const statusBar = h('div', { class: 'statusbar', dir: 'ltr' }, h('span', { title: 'موقعیت نشانگر روی بوم' }, '⌖ ', coordEl), h('span', { title: 'اندازه‌ی عنصر انتخاب‌شده' }, '▭ ', selEl), h('span', { title: 'زوم' }, '🔍 ', zoomEl), h('span', { title: 'اندازه‌ی برگه' }, '▦ ', pageEl));
+  const cvwrap = h('div', { class: 'cvwrap' }, mod, vw, backBtn, statusBar);
   const stage = h('div', { class: 'stage' }, cvwrap);
   const tools = h('div', { class: 'tools' });
   const editorEl = h('div', { class: 'editor' }, bar, tools, banner, stage);
@@ -546,26 +578,56 @@ async function viewEditor(id, vNum) {
       mod.hidden = true; tools.hidden = true;
       ed.viewer = new BpmnViewer({ container: vw, ...StudioBpmn.options('viewer') });
       await ed.viewer.importXML(ver.xml);
-      ed.page = StudioBpmn.page(ed.viewer, { ...pageSize(), grid: false }); ed.page.fit();
+      ed.page = StudioBpmn.page(ed.viewer, { ...pageSize(), grid: false, infinite: ed.pageKey === 'inf' }); ed.page.fit();
     } else {
       vw.hidden = true;
       ed.modeler = new BpmnJS({ container: mod, keyboard: { bindTo: document }, ...StudioBpmn.options('modeler') });
       await ed.modeler.importXML(ver.xml);
-      ed.page = StudioBpmn.page(ed.modeler, { ...pageSize(), grid: ed.grid }); ed.page.fit();
+      ed.page = StudioBpmn.page(ed.modeler, { ...pageSize(), grid: ed.grid, infinite: ed.pageKey === 'inf' }); ed.page.fit();
       if (!setSnap(ed.modeler, ed.snap)) ed.snap = false;
       ed.modeler.on('commandStack.changed', () => { ed.dirty = true; dirtyEl.hidden = false; });
       buildTools();
       const ops = {
         start: (ev, a) => startCreate(ev, a), header: (ev) => startHeader(ev), image: () => imgIn.click(),
         setGrid: (on) => ed.page.setGrid(on), setSnap: (on) => setSnap(ed.modeler, on),
-        setPage: (k) => { ed.pageKey = k; try { localStorage.setItem('studio.page', k); } catch {} const p = pageSize(); ed.page.setSize(p.w, p.h); ed.page.fit(); },
+        setPage: (k) => { ed.pageKey = k; try { localStorage.setItem('studio.page', k); } catch {} if (k === 'inf') ed.page.setInfinite(true); else { const p = pageSize(); ed.page.setSize(p.w, p.h); } ed.page.fit(); },
         resized: () => { try { ed.modeler.get('canvas').resized(); ed.page.clamp(); } catch {} },
       };
       ed.dock = buildDock(ed, ops);
       stage.insertBefore(ed.dock, cvwrap);
-      ed.onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveFlow(); } };
-      document.addEventListener('keydown', ed.onKey);
+      // Shortcuts use event.code (physical key), so they also work on the Persian keyboard layout where event.key is a Persian letter.
+      ed.onKey = (e) => {
+        const t = e.target;
+        if ((t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) || document.querySelector('dialog[open]')) return;
+        if (!(e.ctrlKey || e.metaKey)) { if (e.code === 'Home') { e.preventDefault(); toDiagram(); } return; }
+        const act = { KeyZ: e.shiftKey ? 'redo' : 'undo', KeyY: 'redo', KeyS: 'save', KeyC: 'copy', KeyV: 'paste', KeyA: 'selectAll' }[e.code];
+        if (!act) return;
+        e.preventDefault(); e.stopPropagation();
+        if (act === 'save') return saveFlow();
+        if (act === 'undo') ed.modeler.get('commandStack').undo();
+        else if (act === 'redo') ed.modeler.get('commandStack').redo();
+        else { const ea = ed.modeler.get('editorActions', false); if (ea) ea.trigger(act); }
+      };
+      window.addEventListener('keydown', ed.onKey, true);
+      StudioBpmn.headerHandler = (info) => headerForm(info);
     }
+    // status bar: pointer position in diagram pixels, selection size, zoom, page size; and the "back to diagram" button
+    const refreshStatus = () => {
+      try {
+        const inst = cur(), vb = inst.get('canvas').viewbox(), c = ed.page && ed.page.contentBox();
+        zoomEl.textContent = Math.round((vb.scale || 1) * 100) + '%';
+        const b = ed.page && ed.page.bounds(); pageEl.textContent = !b ? '' : ed.page.isInfinite() ? '∞' : `${Math.round(b.x2 - b.x1)} × ${Math.round(b.y2 - b.y1)} px`;
+        backBtn.hidden = !c || (c.x2 > vb.x && c.x1 < vb.x + vb.width && c.y2 > vb.y && c.y1 < vb.y + vb.height);
+      } catch { /* status is informational only */ }
+    };
+    cvwrap.addEventListener('mousemove', (e) => {
+      try { const vb = cur().get('canvas').viewbox(), r = cvwrap.getBoundingClientRect(); coordEl.textContent = `${Math.round(vb.x + (e.clientX - r.left) / (vb.scale || 1))} × ${Math.round(vb.y + (e.clientY - r.top) / (vb.scale || 1))} px`; } catch { /* ignore */ }
+    });
+    cvwrap.addEventListener('mouseleave', () => { coordEl.textContent = '0 × 0 px'; });
+    cur().on('canvas.viewbox.changed', refreshStatus);
+    cur().on('commandStack.changed', refreshStatus);
+    cur().on('selection.changed', (e) => { const n = e && e.newSelection; selEl.textContent = n && n.length === 1 && n[0].width ? `${Math.round(n[0].width)} × ${Math.round(n[0].height)} px` : n && n.length > 1 ? `${n.length} عنصر` : ''; });
+    refreshStatus();
     ed.ro = new ResizeObserver(() => { try { cur().get('canvas').resized(); ed.page && ed.page.clamp(); } catch {} });
     ed.ro.observe(cvwrap);
     StudioBpmn.redraw(cur());                // text is re-measured with the loaded fonts
@@ -597,20 +659,65 @@ async function viewEditor(id, vNum) {
     ext.$parent = wrap; wrap.$parent = bo; bo.extensionElements = wrap;
   }
   function startCreate(ev, a) {
-    const inst = ed.modeler, ef = inst.get('elementFactory');
+    const inst = ed.modeler, ef = inst.get('elementFactory'), bf = inst.get('bpmnFactory');
     if (a.type === 'bpmn:Lane') {            // a lane is added to an existing pool/lane instead of being dropped on the canvas
       const target = inst.get('selection').get().find((e) => e.type === 'bpmn:Participant' || e.type === 'bpmn:Lane');
       if (!target) return toast('ابتدا یک استخر (Pool) یا Lane را روی بوم انتخاب کنید', true);
       try { inst.get('modeling').addLane(target, 'bottom'); } catch { toast('افزودن Lane ممکن نشد', true); }
       return;
     }
-    inst.get('create').start(ev, a.type === 'bpmn:Participant' ? ef.createParticipantShape(true) : ef.createShape({ type: a.type, ...a.opts }));
+    if (a.type === 'bpmn:Milestone') return startMilestone(ev);
+    const { extraDefs, parallelMultiple, ...rest } = a.opts || {};
+    const shape = a.type === 'bpmn:Participant' ? ef.createParticipantShape(true) : ef.createShape({ type: a.type, ...rest });
+    const bo = shape.businessObject;
+    if (bo && extraDefs) { bo.eventDefinitions = bo.eventDefinitions || []; extraDefs.forEach((d) => bo.eventDefinitions.push(bf.create('bpmn:' + d + 'EventDefinition'))); }
+    if (bo && parallelMultiple) bo.parallelMultiple = true;
+    inst.get('create').start(ev, shape);
   }
+  // Milestone (a phase band, like in process-modelling tools): as tall as the selected pool, otherwise a default height
+  function startMilestone(ev) {
+    const inst = ed.modeler, ef = inst.get('elementFactory'), bf = inst.get('bpmnFactory');
+    const pool = inst.get('selection').get().find((e) => e.type === 'bpmn:Participant');
+    const count = inst.get('elementRegistry').filter((e) => e.businessObject && e.businessObject.extensionElements && (e.businessObject.extensionElements.values || []).some((v) => v.$type === 'studio:Milestone')).length;
+    const shape = ef.createShape({ type: 'bpmn:TextAnnotation', width: 300, height: pool ? Math.round(pool.height) : 480 });
+    shape.businessObject.text = 'مایل‌استون ' + (count + 1);
+    attachExt(bf, shape.businessObject, 'studio:Milestone', {});
+    inst.get('create').start(ev, shape);
+  }
+  // Diagram header: filled from the workflow's own details, editable with a double-click
   function startHeader(ev) {
     const inst = ed.modeler, ef = inst.get('elementFactory'), bf = inst.get('bpmnFactory');
-    const shape = ef.createShape({ type: 'bpmn:TextAnnotation', width: 620, height: 64 });
-    shape.businessObject.text = ed.d.title; attachExt(bf, shape.businessObject, 'studio:Header', {});
+    const shape = ef.createShape({ type: 'bpmn:TextAnnotation', width: 380, height: 190 });
+    shape.businessObject.text = ed.d.title;
+    attachExt(bf, shape.businessObject, 'studio:Header', { title: ed.d.title, author: ed.d.createdBy || S.user.username, version: 'v' + ed.d.headVersion, description: ed.d.description || '', dir: 'rtl' });
     inst.get('create').start(ev, shape);
+  }
+  function headerForm({ element, ext }) {
+    if (ed.readOnly || !ed.modeler) return;
+    const f = {
+      title: h('input', { type: 'text', maxlength: 120, value: ext.title != null ? ext.title : (element.businessObject.text || '') }),
+      author: h('input', { type: 'text', maxlength: 80, value: ext.author || '' }),
+      version: h('input', { type: 'text', maxlength: 30, value: ext.version || '' }),
+      description: h('textarea', { rows: 3, maxlength: 300 }, ext.description || ''),
+      dir: h('select', {}, h('option', { value: 'rtl' }, 'راست‌به‌چپ (فارسی)'), h('option', { value: 'ltr' }, 'چپ‌به‌راست (English)')),
+    };
+    f.dir.value = ext.dir === 'ltr' ? 'ltr' : 'rtl';
+    modal('ویرایش سرتیتر نمودار', [
+      h('div', { class: 'formgrid' }, h('div', { class: 'full' }, h('label', {}, 'عنوان'), f.title), h('div', {}, h('label', {}, 'نویسنده'), f.author), h('div', {}, h('label', {}, 'نسخه'), f.version),
+        h('div', { class: 'full' }, h('label', {}, 'توضیحات'), f.description), h('div', { class: 'full' }, h('label', {}, 'چیدمان'), f.dir)),
+      h('p', { style: 'margin-top:.8rem' }, h('button', { class: 'btn small', onclick: () => { f.title.value = ed.d.title; f.author.value = ed.d.createdBy; f.version.value = 'v' + ed.d.headVersion; f.description.value = ed.d.description || ''; } }, 'پر کردن از مشخصات گردش کار'))],
+    [{ label: 'ذخیره', kind: 'primary', onClick: async (close) => {
+      const m = ed.modeler.get('modeling');
+      m.updateModdleProperties(element, ext, { title: f.title.value, author: f.author.value, version: f.version.value, description: f.description.value, dir: f.dir.value });
+      m.updateProperties(element, { text: f.title.value });
+      close();
+    } }]);
+  }
+  // bring the view back to the diagram from anywhere on the page
+  function toDiagram() {
+    const inst = cur(); if (!inst || !ed.page) return;
+    if (ed.page.contentBox()) inst.get('canvas').zoom('fit-viewport', 'auto'); else ed.page.fit();
+    ed.page.clamp();
   }
 
   /* ---- top tool strip: align, zoom, undo, colours ---- */
@@ -622,14 +729,14 @@ async function viewEditor(id, vNum) {
     const zoom = (f) => () => { const c = inst.get('canvas'); if (f === 0) ed.page.fit(); else c.zoom(f === 1 ? 1 : c.zoom() * f, f === 1 ? 'auto' : undefined); ed.page.clamp(); };
     const canColor = typeof inst.get('modeling').setColor === 'function';
     const color = (fill, stroke) => { const s = sel(); if (!s.length) return toast('ابتدا یک یا چند عنصر را انتخاب کنید', true); inst.get('modeling').setColor(s, { fill, stroke }); };
-    tools.replaceChildren(
+    tools.replaceChildren(...[
       h('span', { class: 'grp' }, h('span', { class: 'lbl' }, 'تراز'), align('left', 'چپ', 'تراز چپ'), align('center', 'وسط', 'تراز افقی وسط'), align('right', 'راست', 'تراز راست'),
         align('top', 'بالا', 'تراز بالا'), align('middle', 'میانه', 'تراز عمودی میانه'), align('bottom', 'پایین', 'تراز پایین'), dist('horizontal', 'توزیع افقی', 'فاصله‌ی افقی یکسان'), dist('vertical', 'توزیع عمودی', 'فاصله‌ی عمودی یکسان')),
       h('span', { class: 'grp' }, btn('↶', 'بازگردانی (Ctrl+Z)', () => inst.get('commandStack').undo(), 'icon'), btn('↷', 'تکرار (Ctrl+Y)', () => inst.get('commandStack').redo(), 'icon')),
-      h('span', { class: 'grp' }, btn('−', 'کوچک‌نمایی', zoom(0.8), 'icon'), btn('کل برگه', 'نمایش کل برگه', zoom(0)), btn('+', 'بزرگ‌نمایی', zoom(1.25), 'icon'), btn('۱۰۰٪', 'اندازه واقعی', zoom(1))),
+      h('span', { class: 'grp' }, btn('−', 'کوچک‌نمایی', zoom(0.8), 'icon'), btn('کل برگه', 'نمایش کل برگه', zoom(0)), btn('یافتن نمودار', 'بازگشت به نمودار (کلید Home)', () => toDiagram()), btn('+', 'بزرگ‌نمایی', zoom(1.25), 'icon'), btn('۱۰۰٪', 'اندازه واقعی', zoom(1))),
       !canColor ? null : h('span', { class: 'grp' }, h('span', { class: 'lbl' }, 'رنگ عنصر انتخابی'),
         h('button', { class: 'sw reset', title: 'بازگشت به رنگ پیش‌فرض نوع عنصر', 'aria-label': 'رنگ پیش‌فرض', onclick: () => color(undefined, undefined) }),
-        SWATCHES.map(([n, f, s]) => h('button', { class: 'sw', title: n, 'aria-label': n, style: `background:${f};border-color:${s}`, onclick: () => color(f, s) }))));
+        SWATCHES.map(([n, f, s]) => h('button', { class: 'sw', title: n, 'aria-label': n, style: `background:${f};border-color:${s}`, onclick: () => color(f, s) })))].filter(Boolean));
   }
 
   async function editMeta() {
@@ -727,25 +834,51 @@ async function openDiff(id, from, to) {
 
 /* ================= admin ================= */
 async function viewAdmin() {
-  const usersEl = h('div', {}), auditEl = h('div', {});
+  const usersEl = h('div'), auditEl = h('div');
+  const filter = h('input', { type: 'search', placeholder: 'جست‌وجو در گزارش ممیزی…' });
+  let audit = [];
+  const drawAudit = () => {
+    const needle = norm(filter.value).trim();
+    const rows = audit.filter((a) => !needle || norm([a.userName, a.action, ACTION_FA[a.action], a.detail].join(' ')).includes(needle));
+    auditEl.replaceChildren(h('div', { class: 'tablewrap', style: 'max-height:440px' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'زمان'), h('th', {}, 'کاربر'), h('th', {}, 'رویداد'), h('th', {}, 'جزئیات'))),
+      h('tbody', {}, rows.length ? rows.map((a) => h('tr', {}, h('td', {}, fa(a.timestamp)), h('td', {}, a.userName), h('td', {}, h('span', { class: 'act ' + actionTone(a.action) }, ACTION_FA[a.action] || a.action)),
+        h('td', { class: 'muted', title: a.detail || '' }, h('span', { class: 'ltr' }, fmtDetail(a.detail).slice(0, 80))))) : [h('tr', {}, h('td', { colspan: 4, class: 'empty' }, 'رویدادی یافت نشد'))]))));
+  };
+  filter.addEventListener('input', drawAudit);
   async function load() {
-    const [users, audit] = await Promise.all([http('/api/users'), http('/api/audit')]);
-    usersEl.replaceChildren(h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'کاربر'), h('th', {}, 'نقش'), h('th', {}, 'وضعیت'), h('th', {}))),
-      h('tbody', {}, users.map((u) => h('tr', {}, h('td', {}, u.username), h('td', {}, ROLE_FA[u.role]), h('td', {}, u.disabled ? 'غیرفعال' : 'فعال'),
-        h('td', {}, u.username === S.user.username ? '' : h('button', { class: 'btn small', onclick: async () => { await http(`/api/users/${u.id}/disabled`, { method: 'POST', body: { disabled: !u.disabled } }); load(); } }, u.disabled ? 'فعال‌سازی' : 'غیرفعال‌سازی'))))))));
-    auditEl.replaceChildren(h('div', { class: 'tablewrap', style: 'max-height:420px' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'زمان'), h('th', {}, 'کاربر'), h('th', {}, 'رویداد'), h('th', {}, 'جزئیات'))),
-      h('tbody', {}, audit.map((a) => h('tr', {}, h('td', {}, fa(a.timestamp)), h('td', {}, a.userName), h('td', {}, a.action), h('td', { class: 'muted' }, a.detail || '')))))));
+    const [users, rows] = await Promise.all([http('/api/users'), http('/api/audit')]);
+    audit = rows;
+    usersEl.replaceChildren(h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'کاربر'), h('th', {}, 'نقش'), h('th', {}, 'وضعیت'), h('th', {}, 'عملیات'))),
+      h('tbody', {}, users.map((u) => {
+        const self = u.username === S.user.username;
+        const role = h('select', { class: 'inline', disabled: self, 'aria-label': 'نقش ' + u.username, onchange: async (e) => {
+          try { await http(`/api/users/${u.id}/role`, { method: 'POST', body: { role: e.target.value } }); toast('نقش تغییر کرد'); } catch (err) { toast(err.message, true); }
+          load();
+        } }, ['viewer', 'designer', 'admin'].map((r) => h('option', { value: r }, ROLE_FA[r])));
+        role.value = u.role;
+        return h('tr', {}, h('td', {}, h('span', { class: 'who2' }, h('span', { class: 'avatar' }, u.username.slice(0, 1).toUpperCase()), u.username)), h('td', {}, role),
+          h('td', {}, h('span', { class: 'act ' + (u.disabled ? 'bad' : 'good') }, u.disabled ? 'غیرفعال' : 'فعال')),
+          h('td', {}, h('span', { class: 'seg' },
+            self ? null : h('button', { class: 'btn small', onclick: async () => { await http(`/api/users/${u.id}/disabled`, { method: 'POST', body: { disabled: !u.disabled } }); load(); } }, u.disabled ? 'فعال‌سازی' : 'غیرفعال‌سازی'),
+            h('button', { class: 'btn small', onclick: () => resetPw(u) }, 'بازنشانی رمز'))));
+      })))));
+    drawAudit();
+  }
+  function resetPw(u) {
+    const pw = h('input', { type: 'password', autocomplete: 'new-password' });
+    modal('بازنشانی رمز ' + u.username, [h('label', {}, 'رمز جدید (حداقل ۱۰ نویسه)'), pw], [{ label: 'ذخیره', kind: 'primary', onClick: async (close) => { await http(`/api/users/${u.id}/password`, { method: 'POST', body: { password: pw.value } }); toast('رمز بازنشانی شد'); close(); } }]);
   }
   const un = h('input', { type: 'text', autocomplete: 'off' }), pw = h('input', { type: 'password', autocomplete: 'new-password' });
   const role = h('select', {}, h('option', { value: 'viewer' }, 'بیننده'), h('option', { value: 'designer' }, 'طراح'), h('option', { value: 'admin' }, 'مدیر'));
-  shell(h('div', {}, h('div', { class: 'grid2' },
-    h('div', {}, h('h3', {}, 'کاربران'), usersEl),
-    h('div', {}, h('h3', {}, 'کاربر جدید'), h('label', {}, 'نام کاربری (انگلیسی)'), un, h('label', {}, 'رمز عبور (حداقل ۱۰ نویسه)'), pw, h('label', {}, 'نقش'), role,
-      h('p', { style: 'margin-top:1rem' }, h('button', { class: 'btn primary', onclick: async () => {
-        try { await http('/api/users', { method: 'POST', body: { username: un.value, password: pw.value, role: role.value } }); un.value = pw.value = ''; load(); toast('کاربر ساخته شد'); }
-        catch (e) { toast(e.message, true); }
-      } }, 'ساخت کاربر')))),
-  h('h3', { style: 'margin:1.4rem 0 .6rem' }, 'گزارش ممیزی (۳۰۰ رویداد آخر، غیرقابل ویرایش)'), auditEl));
+  shell(h('div', {}, h('div', { class: 'phead' }, h('div', {}, h('h1', {}, 'مدیریت'), h('p', { class: 'muted' }, 'کاربران، نقش‌ها و گزارش ممیزی'))),
+    h('div', { class: 'grid2' },
+      h('section', { class: 'card' }, h('h3', {}, 'کاربران'), usersEl),
+      h('section', { class: 'card' }, h('h3', {}, 'کاربر جدید'), h('label', {}, 'نام کاربری (انگلیسی)'), un, h('label', {}, 'رمز عبور (حداقل ۱۰ نویسه)'), pw, h('label', {}, 'نقش'), role,
+        h('p', { style: 'margin-top:1rem' }, h('button', { class: 'btn primary', onclick: async () => {
+          try { await http('/api/users', { method: 'POST', body: { username: un.value, password: pw.value, role: role.value } }); un.value = pw.value = ''; load(); toast('کاربر ساخته شد'); }
+          catch (e) { toast(e.message, true); }
+        } }, 'ساخت کاربر')))),
+    h('section', { class: 'card', style: 'margin-top:1.2rem' }, h('h3', {}, 'گزارش ممیزی (۳۰۰ رویداد آخر، غیرقابل ویرایش)'), h('div', { class: 'toolbar' }, h('div', { class: 'search' }, filter)), auditEl)));
   load().catch((e) => toast(e.message, true));
 }
 

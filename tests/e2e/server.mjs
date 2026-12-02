@@ -6,6 +6,7 @@ const PORT = +(process.env.PORT || 4173);
 import { SAMPLE_XML } from './sample.mjs';
 const style = { font: 'auto', fontSize: 13, colors: { task:{fill:'#dbeafe',stroke:'#1d4ed8'}, subProcess:{fill:'#e0e7ff',stroke:'#4338ca'}, startEvent:{fill:'#dcfce7',stroke:'#15803d'}, intermediateEvent:{fill:'#fef9c3',stroke:'#ca8a04'}, endEvent:{fill:'#fee2e2',stroke:'#b91c1c'}, gateway:{fill:'#fde68a',stroke:'#a16207'}, data:{fill:'#f1f5f9',stroke:'#475569'}, header:{fill:'#0f3d4c',stroke:'#0f3d4c'} } };
 const mkRow = (n, title, system, extra = {}) => ({ id: `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-${n}${n}${n}${n}-${n}${n}${n}${n}-${n}${n}${n}${n}${n}${n}${n}${n}${n}${n}${n}${n}`, title, system, actor: 'عامل ' + n, role: 'نقش ' + n, description: 'توضیحات ' + title, headVersion: 3, createdBy: 'admin', createdAt: '2026-11-20T08:00:00Z', updatedBy: 'sara', updatedAt: '2026-11-25T10:30:00Z', archived: false, ...extra });
+const users = [{ id: 1, username: 'admin', role: 'admin', disabled: false, createdAt: '2026-11-20T08:00:00Z' }, { id: 2, username: 'sara', role: 'designer', disabled: false, createdAt: '2026-11-21T08:00:00Z' }, { id: 3, username: 'ali', role: 'viewer', disabled: true, createdAt: '2026-11-22T08:00:00Z' }];
 let db, session;
 export function reset() {
   db = [mkRow(1, 'ثبت درخواست مرخصی', 'سامانه منابع انسانی'), mkRow(2, 'پرداخت فاکتور', 'سامانه مالی'), mkRow(3, 'Purchase Order', 'سامانه خرید')];
@@ -22,16 +23,20 @@ http.createServer(async (req, res) => {
   if (p === '/__reset') { reset(); return json(res, 200, {}); }
   if (p.startsWith('/api/')) {
     const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(m) ? await readBody(req) : {};
+    let g;
     if (p === '/api/auth/me') return session.user ? json(res, 200, session.user) : json(res, 401, { error: 'x' });
     if (p === '/api/auth/login') { session.user = { username: body.username || 'admin', role: body.username === 'viewer' ? 'viewer' : body.username === 'designer' ? 'designer' : 'admin' }; return json(res, 200, session.user); }
     if (p === '/api/auth/logout') { session.user = null; return json(res, 200, {}); }
     if (p === '/api/settings/style') return json(res, 200, style);
+    if (p === '/api/users' && m === 'GET') return json(res, 200, users);
+    if (p === '/api/users' && m === 'POST') { users.push({ id: users.length + 1, username: body.username, role: body.role, disabled: false, createdAt: new Date().toISOString() }); return json(res, 200, {}); }
+    if ((g = p.match(/^\/api\/users\/(\d+)\/(disabled|role|password)$/)) && m === 'POST') { const u = users.find((x) => x.id === +g[1]); if (g[2] === 'disabled') u.disabled = !!body.disabled; if (g[2] === 'role') u.role = body.role; return json(res, 200, {}); }
+    if (p === '/api/audit') return json(res, 200, [{ id: 3, timestamp: '2026-11-28T10:00:00Z', userName: 'admin', action: 'login', detail: null }, { id: 2, timestamp: '2026-11-27T09:00:00Z', userName: 'sara', action: 'version_saved', detail: '{"version":3}' }]);
     if (p === '/api/diagrams' && m === 'GET') {
       const wantArchived = u.searchParams.get('archived') === 'true';
       if (wantArchived && session.user?.role !== 'admin') return json(res, 403, { error: 'فقط مدیر' });
       return json(res, 200, db.filter((d) => d.archived === wantArchived));
     }
-    let g;
     if ((g = p.match(/^\/api\/diagrams\/([0-9a-f-]{36})$/)) && m === 'GET') { const d = db.find((x) => x.id === g[1]); return d && (!d.archived || session.user?.role === 'admin') ? json(res, 200, d) : json(res, 404, { error: 'نمودار یافت نشد' }); }
     if ((g = p.match(/^\/api\/diagrams\/([0-9a-f-]{36})\/(archive|restore)$/)) && m === 'POST') {
       if (session.user?.role !== 'admin') return json(res, 403, { error: 'forbidden' });

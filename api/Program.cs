@@ -260,6 +260,32 @@ app.MapPost("/api/users/{id:int}/disabled", async (int id, DisableRequest req, H
     return Results.Ok();
 }).RequireAuthorization("Admin");
 
+app.MapPost("/api/users/{id:int}/role", async (int id, RoleRequest req, HttpContext ctx, AppDb db, IMemoryCache cache) =>
+{
+    if (id.ToString() == ctx.User.FindFirstValue("uid")) return Api.Err(400, "نقش حساب خودتان را نمی‌توانید تغییر دهید");
+    if (req.Role is not ("viewer" or "designer" or "admin")) return Api.Err(400, "نقش نامعتبر است");
+    var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id);
+    if (u is null) return Api.Err(404, "کاربر یافت نشد");
+    u.Role = req.Role;
+    await db.SaveChangesAsync();
+    cache.Remove("u:" + id);   // the user's current session is rejected and must sign in again with the new role
+    await Audit.Log(db, ctx, "user_role_changed", detail: new { u.Username, req.Role });
+    return Results.Ok();
+}).RequireAuthorization("Admin");
+
+app.MapPost("/api/users/{id:int}/password", async (int id, ResetPasswordRequest req, HttpContext ctx, AppDb db, IMemoryCache cache) =>
+{
+    if ((req.Password ?? "").Length < 10) return Api.Err(400, "رمز جدید باید حداقل ۱۰ نویسه باشد");
+    var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id);
+    if (u is null) return Api.Err(404, "کاربر یافت نشد");
+    u.PasswordHash = Pw.Hash(req.Password!);
+    u.FailedCount = 0; u.LockedUntil = null;
+    await db.SaveChangesAsync();
+    cache.Remove("u:" + id);
+    await Audit.Log(db, ctx, "password_reset", detail: new { u.Username });
+    return Results.Ok();
+}).RequireAuthorization("Admin");
+
 app.MapGet("/api/audit", async (AppDb db) =>
     Results.Ok(await db.AuditEvents.AsNoTracking().OrderByDescending(a => a.Id).Take(300).ToListAsync()))
     .RequireAuthorization("Admin");

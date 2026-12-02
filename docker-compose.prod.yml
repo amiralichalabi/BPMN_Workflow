@@ -1,7 +1,11 @@
 # Production: your own SQL Server (no database container). Put Caddy/Nginx (HTTPS) in front and set BEHIND_PROXY=true.
 services:
   studio:
-    build: .
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-alpine}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
     ports:
       - "127.0.0.1:8080:8080"   # reachable only from this machine: the reverse proxy is the only way in
     environment:

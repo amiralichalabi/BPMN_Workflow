@@ -162,7 +162,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options), IDataP
            BEGIN
              DELETE v FROM dbo.DiagramVersions v INNER JOIN deleted d ON v.Id = d.Id;
              RETURN;
-           END
+           END;
            THROW 51000, N'versions are immutable', 1;
          END
          """),
@@ -190,4 +190,6 @@ public record ShareRequest(int Version);
 public record CreateUserRequest(string? Username, string? Password, string? Role);
 public record DisableRequest(bool Disabled);
 public record PurgeRequest(string? ConfirmTitle);
+public record RoleRequest(string? Role);
+public record ResetPasswordRequest(string? Password);
 public record PasswordRequest(string? Current, string? Next);

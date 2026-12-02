@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
-import { SAMPLE_XML } from './sample.mjs';
+import { SAMPLE_XML, HEADER_XML } from './sample.mjs';
 
 const HAS_BPMN = fs.existsSync(new URL('../../api/wwwroot/lib/17.11.1/bpmn-modeler.production.min.js', import.meta.url));
 const ID1 = '11111111-1111-1111-1111-111111111111';
@@ -53,6 +53,36 @@ test('admin: archive, view archive, restore, permanent delete with typed confirm
   await expect(page.locator('dialog')).toBeVisible();                       // wrong name: still open, nothing deleted
   await page.fill('dialog input[type=text]', 'پرداخت فاکتور'); await page.click('dialog button:has-text("حذف دائم")');
   await expect(page.locator('tr.r')).toHaveCount(0);
+});
+
+test('login page has the hero + artwork; user menu offers settings, password, logout', async ({ page }) => {
+  await page.request.get('/__reset');
+  await page.goto('/');
+  await expect(page.locator('.loginhero')).toBeVisible(); await expect(page.locator('svg.loginart')).toBeVisible();
+  await page.fill('input[autocomplete=username]', 'admin'); await page.fill('input[type=password]', 'x'); await page.click('button[type=submit]');
+  await page.waitForSelector('.userchip');
+  await page.click('.userchip'); await expect(page.locator('.pop .menu button')).toHaveCount(3);
+  await page.click('.pop .menu button:has-text("خروج")'); await expect(page.locator('form.login')).toBeVisible();
+});
+
+test('library header shows live statistics and a coloured system tag per row', async ({ page }) => {
+  await login(page);
+  await expect(page.locator('.stats .stat b').first()).toHaveText('۳');                // three workflows (Persian digits)
+  const colours = await page.locator('tr.r .sysbadge').evaluateAll((els) => els.map((e) => e.getAttribute('style')));
+  expect(new Set(colours).size).toBe(3);                                               // each system has its own colour
+  await shot(page, 'library-refresh');
+});
+
+test('admin page: change role, reset password, filter the audit log', async ({ page }) => {
+  await login(page);
+  await page.goto('/#/admin'); await page.waitForSelector('select.inline');
+  await expect(page.locator('select[aria-label="نقش admin"]')).toBeDisabled();           // cannot change your own role
+  await page.selectOption('select[aria-label="نقش sara"]', 'viewer'); await expect(page.locator('.toast')).toContainText('نقش تغییر کرد');
+  await page.locator('tr', { hasText: 'sara' }).locator('button:has-text("بازنشانی رمز")').click();
+  await page.fill('dialog input[type=password]', 'a-long-enough-password'); await page.click('dialog button:has-text("ذخیره")');
+  await expect(page.locator('.toast').last()).toContainText('رمز بازنشانی شد');
+  await page.fill('.card input[type=search]', 'ورود'); await expect(page.locator('.card tbody tr', { hasText: 'ورود' })).toHaveCount(1);
+  await shot(page, 'admin');
 });
 
 test('non-admin never sees archive/delete controls', async ({ page }) => {
@@ -128,6 +158,41 @@ test.describe('canvas (real bpmn-js)', () => {
     await shot(page, 'editor-subprocess');
   });
 
+  test('header looks like the reference (title box + Author/Version/Description) and milestone renders', async ({ page }) => {
+    await openEditor(page);
+    await page.evaluate(async (xml) => { await window.__S.ed.modeler.importXML(xml); window.__S.ed.page.refresh(true); window.__S.ed.page.fit(); }, HEADER_XML);
+    await page.waitForTimeout(400);
+    const texts = await page.evaluate(() => [...document.querySelectorAll('.djs-element text')].map((t) => t.textContent));
+    expect(texts).toEqual(expect.arrayContaining(['Diagram 1', 'Author:', 'Version:', 'Description:', 'Amirali.Chalabi', '1.0']));
+    expect(texts.some((x) => x.includes('مایل‌استون'))).toBe(true);
+    await shot(page, 'editor-header-milestone');
+  });
+
+  test('Ctrl+Z / Ctrl+Y work, also with the Persian keyboard layout (event.key is a Persian letter)', async ({ page }) => {
+    await openEditor(page);
+    const count = () => page.evaluate(() => window.__S.ed.modeler.get('elementRegistry').getAll().length);
+    const n0 = await count();
+    await page.evaluate(() => { const i = window.__S.ed.modeler; i.get('modeling').createShape(i.get('elementFactory').createShape({ type: 'bpmn:Task' }), { x: 300, y: 300 }, i.get('canvas').getRootElement()); });
+    const n1 = await count(); expect(n1).toBeGreaterThan(n0);
+    await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ظ', code: 'KeyZ', ctrlKey: true, bubbles: true })));   // Persian layout
+    expect(await count()).toBe(n0);
+    await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ن', code: 'KeyY', ctrlKey: true, bubbles: true })));
+    expect(await count()).toBe(n1);
+    await page.keyboard.press('Control+z'); expect(await count()).toBe(n0);       // English layout
+  });
+
+  test('infinite page + "back to diagram" button + pixel coordinates', async ({ page }) => {
+    await openEditor(page);
+    await page.locator('.dock .gear').click(); await page.locator('.fly .fitem', { hasText: 'بی‌نهایت' }).click();
+    expect(+(await page.locator('rect.studio-sheet').getAttribute('width'))).toBeGreaterThan(10000);
+    await page.evaluate(() => window.__S.ed.modeler.get('canvas').viewbox({ x: 9000, y: 9000, width: 1200, height: 700 }));   // pan far away
+    await expect(page.locator('.backbtn')).toBeVisible();
+    await page.locator('.backbtn').click(); await expect(page.locator('.backbtn')).toBeHidden();
+    const c = await page.locator('.cvwrap').boundingBox(); await page.mouse.move(c.x + 400, c.y + 300);
+    await expect(page.locator('.statusbar .coord')).toHaveText(/^-?\d+ × -?\d+ px$/);
+    await shot(page, 'editor-statusbar');
+  });
+
   test('poster: static SVG stays put and visible when the page is scrolled / wheel is used', async ({ page }) => {
     await login(page);
     await page.goto(`/poster.html?d=${ID1}`);
@@ -158,7 +223,7 @@ test.describe('editor wiring (stubbed bpmn-js)', () => {
           this.s = {
             canvas: { getLayer: () => document.createElementNS(svg, 'g'), viewbox: () => ({ x: 0, y: 0, width: 800, height: 600, scale: 1 }), getSize: () => ({ width: 800, height: 600 }), zoom: () => 1, resized: rec('resized'), getRootElement: () => ({}), addMarker() {} },
             elementRegistry: { forEach() {}, filter: () => [], getAll: () => [], getGraphics() {} }, graphicsFactory: { update() {} }, eventBus: { on() {} },
-            selection: { get: () => [] }, modeling: { addLane: rec('addLane'), createShape: rec('createShape'), moveElements: rec('move'), setColor: rec('setColor'), removeElements() {} },
+            selection: { get: () => [] }, modeling: { updateModdleProperties: rec('updateModdle'), updateProperties: rec('updateProps'), addLane: rec('addLane'), createShape: rec('createShape'), moveElements: rec('move'), setColor: rec('setColor'), removeElements() {} },
             commandStack: { undo: rec('undo'), redo: rec('redo') },
             elementFactory: { createShape: (a) => ({ businessObject: {}, ...a }), createParticipantShape: () => ({ businessObject: {}, type: 'bpmn:Participant' }) },
             bpmnFactory: { create: () => ({}) }, create: { start: (ev, shape) => window.__calls.push('create:' + shape.type + ':' + (shape.isExpanded ?? '') + ':' + (shape.eventDefinitionType || '')) },
@@ -196,7 +261,7 @@ test.describe('editor wiring (stubbed bpmn-js)', () => {
     expect(calls).toContain('create:bpmn:SubProcess:true:');
     expect(calls).toContain('create:bpmn:StartEvent::bpmn:TimerEventDefinition');
     expect(calls).toContain('create:bpmn:Participant::');
-    await page.locator('.dock .gear').click(); await expect(page.locator('.fly .fitem')).toHaveCount(6);
+    await page.locator('.dock .gear').click(); await expect(page.locator('.fly .fitem')).toHaveCount(7);
     await page.locator('.fly .fitem', { hasText: 'A4' }).click();
     expect(await page.evaluate(() => localStorage.getItem('studio.page'))).toBe('a4');
     await page.click('.dock .collapse'); expect((await page.locator('.dock').boundingBox()).width).toBeLessThan(60);
@@ -204,6 +269,42 @@ test.describe('editor wiring (stubbed bpmn-js)', () => {
     await page.keyboard.press('Escape');
     await page.goto(`/#/d/${ID1}/v/1`); await page.waitForSelector('.banner:not([hidden])');
     await expect(page.locator('.dock')).toHaveCount(0);
+    expect(errors, 'JavaScript errors').toEqual([]);
+  });
+
+  test('new event variants, milestone, header form, pixel status bar, shortcuts by physical key, infinite page, export labels', async ({ page }) => {
+    const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    await login(page);
+    await page.goto(`/#/d/${ID1}`); await page.waitForSelector('.dock');
+    await page.locator('.cell[data-key=startEvent] .arr').click(); await expect(page.locator('.fly .fitem')).toHaveCount(7);
+    await expect(page.locator('.fly')).toContainText('چندگانه موازی'); await page.locator('.fly .fitem', { hasText: 'چندگانه موازی' }).click();
+    await page.locator('.cell[data-key=endEvent] .arr').click(); await expect(page.locator('.fly .fitem')).toHaveCount(9);
+    await page.locator('.fly .fitem', { hasText: 'لغو' }).click();
+    await page.locator('.cell[data-key=endEvent] .arr').click(); await page.locator('.fly .fitem', { hasText: 'جبران' }).click();
+    await page.locator('.cell[data-key=endEvent] .arr').click(); await page.locator('.fly .fitem', { hasText: 'چندگانه' }).click();
+    await page.locator('.cell[data-key=participant] .arr').click(); await page.locator('.fly .fitem', { hasText: 'مایل‌استون' }).click();
+    await page.locator('button[title="سرتیتر"]').click();
+    const calls = await page.evaluate(() => window.__calls);
+    expect(calls).toContain('create:bpmn:StartEvent::bpmn:MessageEventDefinition');
+    expect(calls).toContain('create:bpmn:EndEvent::bpmn:CancelEventDefinition');
+    expect(calls).toContain('create:bpmn:EndEvent::bpmn:CompensateEventDefinition');
+    expect(calls.filter((c) => c === 'create:bpmn:TextAnnotation::').length).toBe(2);   // milestone + header
+    // header form opens on double-click and saves
+    await page.evaluate(() => window.StudioBpmn.headerHandler({ element: { businessObject: { text: 'x' } }, ext: { title: 'x', author: 'a' } }));
+    await expect(page.locator('dialog')).toBeVisible(); await page.fill('dialog input >> nth=0', 'عنوان جدید');
+    await page.click('dialog button:has-text("ذخیره")');
+    expect(await page.evaluate(() => window.__calls)).toEqual(expect.arrayContaining(['updateModdle', 'updateProps']));
+    // pixel coordinates (like Paint)
+    const c = await page.locator('.cvwrap').boundingBox(); await page.mouse.move(c.x + 300, c.y + 200);
+    await expect(page.locator('.statusbar .coord')).toHaveText(/^\d+ × \d+ px$/);
+    // shortcuts use the physical key: Persian letters must still undo / redo
+    await page.evaluate(() => { window.__calls.length = 0; document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ظ', code: 'KeyZ', ctrlKey: true, bubbles: true })); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ن', code: 'KeyY', ctrlKey: true, bubbles: true })); });
+    expect(await page.evaluate(() => window.__calls)).toEqual(expect.arrayContaining(['undo', 'redo']));
+    // infinite page option is remembered
+    await page.locator('.dock .gear').click(); await page.locator('.fly .fitem', { hasText: 'بی‌نهایت' }).click();
+    expect(await page.evaluate(() => localStorage.getItem('studio.page'))).toBe('inf');
+    // export menu does not mention any vendor
+    const opts = await page.locator('.ebar select option').allTextContents(); expect(opts.join(' ')).not.toMatch(/bizagi/i);
     expect(errors, 'JavaScript errors').toEqual([]);
   });
 

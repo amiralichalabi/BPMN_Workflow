@@ -138,12 +138,12 @@ const TYPE_FA = {
   exclusiveGateway: 'دروازه انحصاری', parallelGateway: 'دروازه موازی', inclusiveGateway: 'دروازه فراگیر',
   eventBasedGateway: 'دروازه مبتنی بر رویداد', complexGateway: 'دروازه پیچیده',
   sequenceFlow: 'جریان توالی', messageFlow: 'جریان پیام', association: 'ارتباط', textAnnotation: 'یادداشت',
-  studioImage: 'تصویر', studioHeader: 'سرتیتر',
+  studioImage: 'تصویر', studioHeader: 'سرتیتر', studioMilestone: 'مایل‌استون',
   participant: 'استخر (Pool)', lane: 'خط شنا (Lane)', laneSet: 'مجموعه Lane', process: 'فرایند', collaboration: 'همکاری',
   dataObjectReference: 'شیء داده', dataStoreReference: 'مخزن داده', group: 'گروه',
 };
 const typeFa = (t) => TYPE_FA[t] || t;
-const FIELD_FA = { name: 'نام', type: 'نوع', text: 'متن', image: 'تصویر', documentation: 'توضیحات', conditionExpression: 'شرط', sourceRef: 'مبدأ', targetRef: 'مقصد', default: 'مسیر پیش‌فرض', eventDefinition: 'نوع رویداد', isExecutable: 'اجرایی' };
+const FIELD_FA = { name: 'نام', type: 'نوع', text: 'متن', image: 'تصویر', documentation: 'توضیحات', conditionExpression: 'شرط', sourceRef: 'مبدأ', targetRef: 'مقصد', default: 'مسیر پیش‌فرض', eventDefinition: 'نوع رویداد', isExecutable: 'اجرایی', header_title: 'عنوان سرتیتر', header_author: 'نویسنده', header_version: 'نسخه سرتیتر', header_description: 'توضیحات سرتیتر', header_dir: 'چیدمان سرتیتر' };
 const fieldFa = (f) => FIELD_FA[f] || f;
 const KIND_FA = { added: 'افزوده', removed: 'حذف', changed: 'تغییر', moved: 'جابه‌جایی' };
 
@@ -208,8 +208,49 @@ function dockIcon(kind, colors) {
     dataStore: [sv('path', { d: 'M6 9v14c0 2.5 4.5 4 10 4s10-1.5 10-4V9', ...st('data', 1.6) }), sv('ellipse', { cx: 16, cy: 9, rx: 10, ry: 4, ...st('data', 1.6) })],
     group: [sv('rect', { x: 4, y: 6, width: 24, height: 20, rx: 4, ...line, 'stroke-dasharray': '4 3' })],
     annotation: [sv('path', { d: 'M12 6H7v20h5', ...line }), sv('path', { d: 'M15 12h12M15 18h12', stroke: '#94a3b8', 'stroke-width': 2 })],
-    header: [sv('rect', { x: 3, y: 8, width: 26, height: 7, rx: 2, ...st('header', 1) }), sv('path', { d: 'M5 21h22M5 26h14', stroke: '#94a3b8', 'stroke-width': 2 })],
+    header: [sv('rect', { x: 3, y: 4, width: 26, height: 24, fill: '#fff', stroke: '#14202e', 'stroke-width': 1.5 }), sv('path', { d: 'M3 12h26', stroke: '#14202e', 'stroke-width': 1.5 }), sv('path', { d: 'M6 8h10', stroke: '#14202e', 'stroke-width': 2.4 }),
+      sv('path', { d: 'M7 16h5M14 16h11M7 20h5M14 20h8M7 24h5M14 24h9', stroke: '#94a3b8', 'stroke-width': 1.6 })],
+    milestone: [sv('rect', { x: 5, y: 3, width: 22, height: 26, fill: 'none', stroke: '#64748b', 'stroke-width': 1.5, 'stroke-dasharray': '3 2' }), sv('rect', { x: 5, y: 3, width: 22, height: 6, ...st('header', 1) })],
     image: [sv('rect', { x: 4, y: 6, width: 24, height: 20, rx: 2, ...line }), sv('circle', { cx: 11, cy: 13, r: 2.5, ...line }), sv('path', { d: 'M5 24l7-7 5 5 4-4 6 6', ...line })],
   };
   return sv('svg', { viewBox: '0 0 32 32', width: 28, height: 28, 'aria-hidden': 'true' }, shapes[kind] || []);
+}
+
+/* ---- brand + decorative pieces ---- */
+function brandMark(size = 26) {
+  const line = { stroke: 'currentColor', 'stroke-width': 1.8, fill: 'none', 'stroke-linecap': 'round' };
+  return sv('svg', { viewBox: '0 0 40 28', width: size * 1.43, height: size, 'aria-hidden': 'true' },
+    sv('circle', { cx: 5, cy: 14, r: 4, fill: '#16a34a', stroke: '#15803d', 'stroke-width': 1.5 }),
+    sv('path', { d: 'M9 14h5', ...line }), sv('rect', { x: 14, y: 8, width: 12, height: 12, rx: 3, fill: '#bfdbfe', stroke: '#1d4ed8', 'stroke-width': 1.5 }),
+    sv('path', { d: 'M26 14h3', ...line }), sv('path', { d: 'M34 8l5 6l-5 6l-5-6z', fill: '#fde68a', stroke: '#a16207', 'stroke-width': 1.5 }));
+}
+function loginArt() {
+  const c = StudioBpmn.getStyle().colors, ln = { stroke: '#94a3b8', 'stroke-width': 2, fill: 'none', 'marker-end': 'url(#la)' };
+  const box = (x, y, w, t, k) => [sv('rect', { x, y, width: w, height: 38, rx: 9, fill: c[k].fill, stroke: c[k].stroke, 'stroke-width': 2 }), sv('text', { x: x + w / 2, y: y + 24, 'text-anchor': 'middle', 'font-size': 13, fill: '#14202e', 'font-family': 'inherit' }, document.createTextNode(t))];
+  return sv('svg', { viewBox: '0 0 520 180', class: 'loginart', 'aria-hidden': 'true' },
+    sv('defs', {}, sv('marker', { id: 'la', markerWidth: 8, markerHeight: 8, refX: 7, refY: 4, orient: 'auto' }, sv('path', { d: 'M0 0L8 4L0 8z', fill: '#94a3b8' }))),
+    sv('circle', { cx: 24, cy: 90, r: 14, fill: c.startEvent.fill, stroke: c.startEvent.stroke, 'stroke-width': 2.5 }),
+    sv('path', { d: 'M38 90H70', ...ln }), ...box(70, 71, 96, 'ثبت', 'task'),
+    sv('path', { d: 'M166 90H196', ...ln }), sv('path', { d: 'M221 62l26 28l-26 28l-26-28z', fill: c.gateway.fill, stroke: c.gateway.stroke, 'stroke-width': 2 }),
+    sv('path', { d: 'M247 90H300', ...ln }), sv('path', { d: 'M221 118V150H300', ...ln }), ...box(300, 71, 96, 'تأیید', 'task'), ...box(300, 131, 96, 'اصلاح', 'task'),
+    sv('path', { d: 'M396 90H436', ...ln }), sv('circle', { cx: 452, cy: 90, r: 14, fill: c.endEvent.fill, stroke: c.endEvent.stroke, 'stroke-width': 4 }));
+}
+// a stable soft colour per system name, so the same system always looks the same in lists
+function sysColor(name) {
+  let n = 0; for (const ch of String(name || '')) n = (n * 31 + ch.charCodeAt(0)) % 360;
+  return `background:hsl(${n} 60% 92%);color:hsl(${n} 50% 26%)`;
+}
+const ACTION_FA = {
+  login: 'ورود', login_failed: 'ورود ناموفق', login_locked: 'حساب قفل شد', password_changed: 'تغییر رمز', password_reset: 'بازنشانی رمز',
+  user_created: 'ساخت کاربر', user_disabled: 'غیرفعال‌سازی کاربر', user_enabled: 'فعال‌سازی کاربر', user_role_changed: 'تغییر نقش',
+  diagram_created: 'ساخت گردش کار', diagram_updated: 'ویرایش مشخصات', diagram_archived: 'بایگانی', diagram_restored: 'بازیابی', diagram_purged: 'حذف دائم',
+  version_saved: 'ثبت نسخه', version_restored: 'بازگردانی نسخه', tag_created: 'برچسب‌گذاری', tag_deleted: 'حذف برچسب',
+  share_created: 'ساخت پیوند اشتراک', share_revoked: 'لغو پیوند اشتراک', style_updated: 'تغییر سبک نمودارها',
+};
+const actionTone = (a) => (/failed|locked|purged|disabled|deleted|revoked/.test(a) ? 'bad' : /created|saved|restored|enabled/.test(a) ? 'good' : 'neutral');
+
+// audit detail: {"version":3} -> "version: 3" (readable, no raw braces)
+function fmtDetail(d) {
+  if (!d) return '';
+  try { const o = JSON.parse(d); return Object.entries(o).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' ، '); } catch { return String(d); }
 }

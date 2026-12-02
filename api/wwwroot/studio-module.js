@@ -6,7 +6,10 @@
     name: 'Studio', uri: NS, prefix: 'studio', xml: { tagAlias: 'lowerCase' },
     types: [
       { name: 'Image', superClass: ['Element'], properties: [{ name: 'src', isAttr: true, type: 'String' }] },
-      { name: 'Header', superClass: ['Element'], properties: [] },
+      { name: 'Header', superClass: ['Element'], properties: [
+        { name: 'title', isAttr: true, type: 'String' }, { name: 'author', isAttr: true, type: 'String' }, { name: 'version', isAttr: true, type: 'String' },
+        { name: 'description', isAttr: true, type: 'String' }, { name: 'dir', isAttr: true, type: 'String' }] },
+      { name: 'Milestone', superClass: ['Element'], properties: [] },
     ],
   };
   const FONT_CSS = {
@@ -39,7 +42,7 @@
   }
   function studioExt(bo) {
     const ev = bo && bo.extensionElements && bo.extensionElements.values;
-    return ev ? ev.find((v) => v.$type === 'studio:Image' || v.$type === 'studio:Header') : null;
+    return ev ? ev.find((v) => v.$type === 'studio:Image' || v.$type === 'studio:Header' || v.$type === 'studio:Milestone') : null;
   }
   const mk = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
   function lum(hex) { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; }
@@ -52,18 +55,43 @@
     else { const t = mk('text', { x: el.width / 2, y: el.height / 2, 'text-anchor': 'middle', fill: '#999' }); t.textContent = '🖼'; parent.appendChild(t); }
     return rect;
   }
-  function drawHeader(parent, el, bo) {
-    const c = state.style.colors.header;
-    const rect = mk('rect', { x: 0, y: 0, width: el.width, height: el.height, rx: 8, ry: 8, fill: c.fill, stroke: c.stroke, 'stroke-width': 2 });
+  const HEADER_LABELS = { rtl: ['نویسنده:', 'نسخه:', 'توضیحات:'], ltr: ['Author:', 'Version:', 'Description:'] };
+  const clip = (str, max) => { str = String(str || ''); return str.length > max ? str.slice(0, Math.max(1, max - 1)) + '…' : str; };
+  function headerData(ext, bo) {
+    return { title: ext.title != null ? ext.title : (bo.text || ''), author: ext.author || '', version: ext.version || '', description: ext.description || '', dir: ext.dir === 'ltr' ? 'ltr' : 'rtl' };
+  }
+  // Diagram header: bordered box, big title on top, a rule, then a Author / Version / Description table.
+  function drawHeader(parent, el, bo, ext) {
+    const d = headerData(ext, bo), W = el.width, H = el.height, line = state.style.colors.header.stroke, ink = '#14202e';
+    const font = FONT_CSS[state.style.font] || FONT_CSS.auto, rtl = d.dir === 'rtl';
+    const titleH = Math.round(H * 0.36), pad = 12, tfs = Math.max(14, Math.min(30, Math.round(titleH * 0.55)));
+    const rect = mk('rect', { x: 0, y: 0, width: W, height: H, fill: '#ffffff', stroke: line, 'stroke-width': 1.6 });
     parent.appendChild(rect);
-    const t = mk('text', {
-      x: el.width / 2, y: el.height / 2, 'text-anchor': 'middle', 'dominant-baseline': 'central',
-      fill: lum(c.fill) > 0.6 ? '#14202e' : '#ffffff', 'font-weight': 700,
-      'font-size': Math.round(state.style.fontSize * 1.9), 'font-family': FONT_CSS[state.style.font] || FONT_CSS.auto,
+    parent.appendChild(mk('path', { d: `M0 ${titleH}H${W}`, stroke: line, 'stroke-width': 1.6, fill: 'none' }));
+    const txt = (x, y, anchor, content, weight, size) => {
+      const t = mk('text', { x, y, 'text-anchor': anchor, 'dominant-baseline': 'central', 'font-weight': weight, 'font-size': size, 'font-family': font, fill: ink });
+      t.textContent = content; parent.appendChild(t);
+    };
+    txt(rtl ? W - pad : pad, titleH / 2, rtl ? 'end' : 'start', clip(d.title, Math.floor((W - 2 * pad) / (tfs * 0.55))), 700, tfs);
+    const rowH = (H - titleH) / 3, fs = Math.max(10, Math.min(14, Math.round(rowH * 0.45))), labels = HEADER_LABELS[d.dir];
+    [d.author, d.version, d.description].forEach((val, i) => {
+      const y = titleH + rowH * (i + 0.5);
+      txt(rtl ? W * 0.72 : W * 0.28, y, rtl ? 'start' : 'end', labels[i], 700, fs);
+      txt(rtl ? W * 0.68 : W * 0.32, y, rtl ? 'end' : 'start', clip(val, Math.floor((W * 0.62) / (fs * 0.55))), 400, fs);
     });
-    t.textContent = (bo.text || '').split('\n')[0];
-    parent.appendChild(t);
     return rect;
+  }
+  // Milestone: a dashed vertical band with a title strip on top; it is sent behind the other shapes and only its border is clickable.
+  function drawMilestone(parent, el, bo) {
+    const c = state.style.colors.header, W = el.width, H = el.height, hh = Math.min(30, H);
+    const body = mk('rect', { x: 0, y: 0, width: W, height: H, fill: 'rgba(100,116,139,0.05)', stroke: '#64748b', 'stroke-width': 1.4, 'stroke-dasharray': '8 5' });
+    parent.appendChild(body);
+    parent.appendChild(mk('rect', { x: 0, y: 0, width: W, height: hh, fill: c.fill, stroke: c.stroke, 'stroke-width': 1.4 }));
+    const t = mk('text', { x: W / 2, y: hh / 2, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-weight': 700, 'font-size': Math.round(state.style.fontSize * 1.05),
+      'font-family': FONT_CSS[state.style.font] || FONT_CSS.auto, fill: lum(c.fill) > 0.6 ? '#14202e' : '#ffffff' });
+    t.textContent = clip((bo.text || '').split('\n')[0], Math.max(4, Math.floor(W / 8)));
+    parent.appendChild(t);
+    return body;
   }
   function colorize(gfx, el, key) {
     const di = el.di || (el.businessObject && el.businessObject.di);
@@ -85,20 +113,51 @@
     });
   }
 
-  function StudioRenderer(eventBus, bpmnRenderer) {
+  const isKind = (el, type) => { const e = el && el.businessObject && studioExt(el.businessObject); return !!e && e.$type === type; };
+
+  function StudioRenderer(eventBus, bpmnRenderer, elementRegistry) {
     eventBus.on('render.shape', 1500, function (evt, ctx) {
       const el = ctx.element, bo = el.businessObject;
       if (!bo) return undefined;
       const ext = studioExt(bo);
       if (ext && ext.$type === 'studio:Image') return drawImage(ctx.gfx, el, ext);
-      if (ext && ext.$type === 'studio:Header') return drawHeader(ctx.gfx, el, bo);
+      if (ext && ext.$type === 'studio:Header') return drawHeader(ctx.gfx, el, bo, ext);
+      if (ext && ext.$type === 'studio:Milestone') return drawMilestone(ctx.gfx, el, bo);
       const key = el.labelTarget ? null : colorKey(bo.$type);
       const gfx = bpmnRenderer.drawShape(ctx.gfx, el);
       try { if (key) colorize(gfx, el, key); centerTexts(ctx.gfx, el); } catch (e) { /* cosmetic only */ }
       return gfx;
     });
+
+    // double-click on the diagram header opens the app's header form instead of the text editor
+    eventBus.on('element.dblclick', 2000, function (evt) {
+      if (!isKind(evt.element, 'studio:Header') || !window.StudioBpmn || !window.StudioBpmn.headerHandler) return undefined;
+      window.StudioBpmn.headerHandler({ element: evt.element, ext: studioExt(evt.element.businessObject) });
+      return false;
+    });
+
+    // a milestone only reacts to clicks on its border, so shapes inside it stay selectable
+    eventBus.on('shape.added', 500, function (evt) {
+      try {
+        if (!isKind(evt.element, 'studio:Milestone') || !evt.gfx) return;
+        const hit = evt.gfx.querySelector('.djs-hit-all');
+        if (hit) { hit.setAttribute('class', 'djs-hit djs-hit-stroke'); hit.setAttribute('stroke-width', '16'); hit.setAttribute('fill', 'none'); }
+      } catch (e) { /* default hit area is still usable */ }
+    });
+    let raf = 0;
+    const sendBack = () => {
+      raf = 0;
+      try {
+        elementRegistry.forEach((el) => {
+          if (!isKind(el, 'studio:Milestone')) return;
+          const g = elementRegistry.getGraphics(el);
+          if (g && g.parentNode && g.parentNode.firstChild !== g) g.parentNode.insertBefore(g, g.parentNode.firstChild);
+        });
+      } catch (e) { /* ordering is cosmetic */ }
+    };
+    eventBus.on(['import.done', 'commandStack.changed'], () => { if (!raf) raf = requestAnimationFrame(sendBack); });
   }
-  StudioRenderer.$inject = ['eventBus', 'bpmnRenderer'];
+  StudioRenderer.$inject = ['eventBus', 'bpmnRenderer', 'elementRegistry'];
 
   // bpmn-js adds a start event inside every new expanded sub-process (the "circle in the middle"). Remove it.
   function SubProcessCleanup(eventBus, modeling) {
@@ -120,7 +179,7 @@
      edge, never scrolls beyond itself, and draws the grid only inside the page. */
   function createPage(inst, opts) {
     const canvas = inst.get('canvas'), reg = inst.get('elementRegistry'), eventBus = inst.get('eventBus');
-    const st = { w: opts.w || 1587, h: opts.h || 1123, grid: !!opts.grid, bounds: null, busy: false, raf: 0 };
+    const st = { w: opts.w || 1587, h: opts.h || 1123, grid: !!opts.grid, infinite: !!opts.infinite, bounds: null, busy: false, raf: 0 };
     const layer = canvas.getLayer('studio-page', -2);
     const MARGIN = 80, STEP = 100, PAD = 120;
 
@@ -133,6 +192,7 @@
       return Number.isFinite(x1) ? { x1, y1, x2, y2 } : null;
     }
     function compute() {
+      if (st.infinite) return { x1: -30000, y1: -30000, x2: 30000, y2: 30000 };
       let b = { x1: 0, y1: 0, x2: st.w, y2: st.h };
       const c = content();
       if (c) b = {
@@ -153,7 +213,7 @@
       defs.appendChild(pattern('sg-minor', 10, '#e6ebf1', 0.6));
       defs.appendChild(pattern('sg-major', 100, '#cdd6e0', 1));
       layer.appendChild(defs);
-      layer.appendChild(mk('rect', { x: b.x1, y: b.y1, width: W, height: H, fill: '#ffffff', stroke: '#b9c4d0', 'stroke-width': 1.5, class: 'studio-sheet', 'pointer-events': 'none' }));
+      layer.appendChild(mk('rect', { x: b.x1, y: b.y1, width: W, height: H, fill: '#ffffff', stroke: st.infinite ? 'none' : '#b9c4d0', 'stroke-width': 1.5, class: 'studio-sheet', 'pointer-events': 'none' }));
       if (st.grid) {
         layer.appendChild(mk('rect', { x: b.x1, y: b.y1, width: W, height: H, fill: 'url(#sg-minor)', 'pointer-events': 'none' }));
         layer.appendChild(mk('rect', { x: b.x1, y: b.y1, width: W, height: H, fill: 'url(#sg-major)', 'pointer-events': 'none' }));
@@ -161,7 +221,7 @@
     }
     function clamp() {
       const b = st.bounds;
-      if (st.busy || !b) return;
+      if (st.busy || !b || st.infinite) return;
       const vb = canvas.viewbox();
       if (!vb || !vb.width) return;
       const minX = b.x1 - PAD, maxX = b.x2 + PAD, minY = b.y1 - PAD, maxY = b.y2 + PAD;
@@ -179,6 +239,7 @@
     }
     function fit() {
       if (!st.bounds) refresh(true);
+      if (st.infinite) { const c = content(); if (c) { canvas.zoom('fit-viewport', 'auto'); return; } canvas.viewbox({ x: 0, y: 0, width: canvas.getSize().width, height: canvas.getSize().height }); return; }
       const b = st.bounds, size = canvas.getSize(), W = b.x2 - b.x1, H = b.y2 - b.y1, m = 40;
       const scale = Math.min(size.width / (W + 2 * m), size.height / (H + 2 * m));
       const vw = size.width / scale, vh = size.height / scale;
@@ -190,10 +251,12 @@
     eventBus.on(['commandStack.changed', 'elements.changed', 'import.done'], later);
     refresh(true);
     return {
-      refresh, fit, clamp,
+      refresh, fit, clamp, contentBox: content,
       bounds: () => st.bounds,
+      isInfinite: () => st.infinite,
+      setInfinite(on) { st.infinite = !!on; refresh(true); },
       setGrid(on) { st.grid = !!on; if (st.bounds) draw(); },
-      setSize(w, h) { st.w = w; st.h = h; refresh(true); },
+      setSize(w, h) { st.w = w; st.h = h; st.infinite = false; refresh(true); },
       destroy() { cancelAnimationFrame(st.raf); },
     };
   }

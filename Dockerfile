@@ -1,7 +1,9 @@
+ARG NODE_IMAGE=node:22-alpine
 # 1) fetch the BPMN editor bundle (pinned) so the app serves it itself: no CDN, strict CSP, faster loads
-FROM node:22-alpine AS assets
+FROM ${NODE_IMAGE} AS assets
+ARG NPM_REGISTRY=https://registry.npmjs.org/
 WORKDIR /a
-RUN npm init -y >/dev/null && npm install bpmn-js@17.11.1 vazirmatn --ignore-scripts --no-audit --no-fund
+RUN npm init -y >/dev/null && npm install bpmn-js@17.11.1 vazirmatn --ignore-scripts --no-audit --no-fund --registry "$NPM_REGISTRY"
 RUN mkdir -p /out/17.11.1 \
  && cp node_modules/bpmn-js/dist/bpmn-modeler.production.min.js node_modules/bpmn-js/dist/bpmn-navigated-viewer.production.min.js /out/17.11.1/ \
  && cp -r node_modules/bpmn-js/dist/assets /out/17.11.1/assets \
