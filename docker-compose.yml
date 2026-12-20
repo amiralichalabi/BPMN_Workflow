@@ -1,0 +1,48 @@
+# Test setup: the app + a throw-away SQL Server container.
+# For a real SQL Server use docker-compose.prod.yml instead.
+services:
+  studio:
+    build:
+      context: .
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-alpine}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
+    ports:
+      - "8080:8080"
+    environment:
+      ConnectionStrings__Default: "Server=mssql,1433;Database=BpmnStudio;User Id=sa;Password=${SQL_PASSWORD:?set SQL_PASSWORD in .env};TrustServerCertificate=True;Encrypt=True"
+      AdminPassword: ${ADMIN_PASSWORD:-}
+      BehindProxy: ${BEHIND_PROXY:-false}
+      EmbedOrigins: ${EMBED_ORIGINS:-}
+      BasePath: ${BASE_PATH:-}
+    depends_on:
+      mssql:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SQL_PASSWORD:?set SQL_PASSWORD in .env}
+      MSSQL_PID: Developer
+    volumes:
+      - mssql-data:/var/opt/mssql
+    healthcheck:
+      # "port 1433 accepts connections" (needs neither sqlcmd nor the password). The app itself waits for the database
+      # to finish starting, so a wrong SA password shows up as a clear "Login failed" message in `docker compose logs studio`.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/1433"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  mssql-data: {}
